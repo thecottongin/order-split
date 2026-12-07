@@ -26,6 +26,9 @@ Saved splits live only on the device they were written on. A backup file holds e
 that device. To restore, choose **Open a draft or backup file**; splits on the device that are newer than the backup
 are kept.
 
+The backup box on the start screen is a single line while everything is backed up; **Details** opens it. It opens by
+itself and turns amber when something needs a click.
+
 - **MacBook (Chrome): automatic.** On the start screen choose **Turn on automatic backup** once and pick a folder
   (one inside iCloud Drive or Documents). After that the app rewrites a backup file in that folder a couple of seconds
   after every save, with no clicks. It keeps one file per day, named `Order Split backup <date> <device code>.json`,

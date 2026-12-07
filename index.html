@@ -94,13 +94,25 @@ button{cursor:pointer}
 .card{border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .card h2{margin:0;padding:12px 16px;font-size:16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;align-items:center}
 .drafts{width:100%;border-collapse:collapse}
-.drafts td,.drafts th{padding:10px 16px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
+.drafts td,.drafts th{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
+.drafts td:first-child,.drafts th:first-child{padding-left:16px}.drafts td:last-child,.drafts th:last-child{padding-right:20px}
+.drafts td.when,.drafts td.po{white-space:nowrap}
+.drafts td.act{white-space:nowrap;text-align:right;width:1%}.drafts td.act .linkbtn{margin-left:18px}
+#draftList{overflow-x:auto}
+@media (max-width:820px){.drafts td.when{white-space:normal}}
 .drafts th{font-size:12px;color:var(--muted);font-weight:600}
 .drafts td.n{text-align:right;white-space:nowrap}
 .drafts tr:last-child td{border-bottom:0}
 .empty{padding:16px;color:var(--muted);font-size:14px}
-.bk{display:flex;gap:14px;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--line);font-size:14px;color:var(--muted)}
-.bk.due{background:var(--amber);color:var(--note);font-weight:600}
+.bkbox{border:1px solid var(--line);border-radius:14px;font-size:14px;color:var(--muted)}
+.bkbox summary{list-style:none;display:flex;gap:10px;align-items:center;padding:11px 16px;cursor:pointer;border-radius:14px}
+.bkbox summary::-webkit-details-marker{display:none}
+.bkbox #bkText{flex:1;min-width:0}
+.bkmark{color:var(--chk);font-weight:900;font-size:16px}.bkmark:empty{display:none}
+.bkmore{color:var(--redink);font-weight:600;white-space:nowrap}.bkmore::after{content:" ▾"}.bkbox[open] .bkmore::after{content:" ▴"}
+.bkbody{padding:0 16px 14px;display:flex;gap:10px 18px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.bkbody p{margin:0;flex:1 1 320px;line-height:1.45}
+.bkbox.due{background:var(--amber);color:var(--note)}.bkbox.due summary{font-weight:700;cursor:default}
 .bkacts{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;justify-content:flex-end;flex:none;max-width:100%}
 .notice{background:var(--amber);color:var(--note);border:1px solid var(--line);border-radius:16px;padding:16px 20px}
 .notice h2{margin:0 0 6px;font-size:18px}.notice p{margin:0 0 12px;font-size:15px;line-height:1.45}.notice .bkacts{justify-content:flex-start}
@@ -123,9 +135,13 @@ button{cursor:pointer}
       <div id="progWrap" hidden style="display:grid;gap:6px;justify-items:center;width:100%"><div class="prog"><i id="progBar"></i></div><span class="pill" id="progText"></span></div>
       <span class="pill" id="offline"><b></b><span>Checking offline readiness…</span></span>
     </section>
+    <details class="bkbox" id="bkNote" hidden>
+      <summary id="bkSum"><span class="bkmark" id="bkMark" aria-hidden="true"></span><span id="bkText" role="status"></span><span class="bkmore" id="bkMore">Details</span></summary>
+      <div class="bkbody"><p id="bkInfo"></p>
+        <div class="bkacts"><button class="btn" id="bkAuto" type="button" hidden>Turn on automatic backup…</button><button class="btn" id="bkNow" type="button">Back up now</button><button class="linkbtn" id="bkOff" type="button" hidden>Turn off</button></div></div>
+    </details>
     <section class="card">
       <h2><span>Splits saved on this device</span><label class="linkbtn">Open a draft or backup file…<input type="file" id="draftInput" accept=".json,application/json" hidden></label></h2>
-      <div class="bk" id="bkNote" hidden><span id="bkText" role="status"></span><span class="bkacts"><button class="btn" id="bkAuto" type="button" hidden>Turn on automatic backup…</button><button class="btn" id="bkNow" type="button">Back up now</button><button class="linkbtn" id="bkOff" type="button" hidden>Turn off</button></span></div>
       <div id="draftList"><div class="empty">No saved splits yet.</div></div>
     </section>
     <p class="install" id="installHint"><b>Install for no-signal use.</b> iPad: in Safari, tap Share → Add to Home Screen. MacBook: in Chrome, use the Install button here, or look for Install in Chrome's menu. Open it once while online, then always use the installed app: splits are saved inside it. On a MacBook, turn on automatic backup once and pick a folder in iCloud Drive or Documents. On an iPad, use Back up now and save the file to Files or iCloud Drive; splits kept in a Safari tab there can be cleared after a week without a visit.

@@ -1,6 +1,6 @@
 {
 "use strict";
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 const STORES = ["C", "NH", "LH", "D", "SV"];
 const NAMES = { C: "Corolla", NH: "Nags Head", LH: "Lighthouse", D: "Duck", SV: "Sanctuary" };
 const SHIP_TO = [
@@ -213,9 +213,9 @@ async function listDrafts() {
   if (!ds.length) { $("draftList").innerHTML = `<div class="empty">No saved splits yet.</div>`; return; }
   $("draftList").innerHTML = `<table class="drafts"><thead><tr><th>Vendor</th><th>Report</th><th>PO#</th><th class="n">Units</th><th class="n">Cost</th><th>Saved</th><th></th></tr></thead><tbody>${
     ds.map(d => `<tr><td><strong>${esc(d.vendorName)}</strong> <span style="color:var(--muted)">#${esc(d.vendorNo)}</span></td>
-      <td>${esc((d.printed || "").split(" ")[0])}</td><td>${esc(d.header && d.header.po)}</td>
-      <td class="n">${Number(d.units) || 0}</td><td class="n">${money(d.dollars)}</td><td>${d.savedAt ? esc(clock(d.savedAt)) : ""}</td>
-      <td class="n"><button class="btn" data-open="${esc(d.key)}">Open</button> <button class="linkbtn" data-del="${esc(d.key)}">Delete</button></td></tr>`).join("")
+      <td class="when">${esc((d.printed || "").split(" ")[0])}</td><td class="po">${esc(d.header && d.header.po)}</td>
+      <td class="n">${Number(d.units) || 0}</td><td class="n">${money(d.dollars)}</td><td class="when">${d.savedAt ? esc(clock(d.savedAt)) : ""}</td>
+      <td class="act"><button class="btn" data-open="${esc(d.key)}">Open</button><button class="linkbtn" data-del="${esc(d.key)}">Delete</button></td></tr>`).join("")
   }</tbody></table>`;
 }
 $("draftList").addEventListener("click", async e => {
@@ -312,6 +312,7 @@ async function backupAll() {
    not any iPad browser), the app rewrites one backup file per day in that folder after every save, with no clicks.
    Whenever it cannot write, the start screen and the sheet's saved line say so. */
 const canAuto = typeof window.showDirectoryPicker === "function";
+const KEEP_DAILY = 14;                 // automatic backup: one file per day, this device's newest 14 are kept
 let bkDir = null, bkState = "off", autoT = null, autoBusy = false, autoAgain = false, autoWait = 2000;   // off | on | paused (needs the person's OK) | broken (folder gone)
 const deviceId = () => settings.deviceId || (settings.deviceId = Array.from(crypto.getRandomValues(new Uint8Array(4)), b => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join(""));
 function autoSoon() { if (bkState !== "on") return; clearTimeout(autoT); autoT = setTimeout(autoBackup, autoWait); }
@@ -331,7 +332,7 @@ async function autoBackup(force) {
       // one file a day; keep this device's newest 14
       const mine = new RegExp(`^Order Split backup \\d{4}-\\d{2}-\\d{2} ${deviceId()}\\.json$`), names = [];
       for await (const n of bkDir.keys()) if (mine.test(n)) names.push(n);
-      for (const n of names.sort().reverse().slice(14)) { try { await bkDir.removeEntry(n); } catch (e) { /* leave it */ } }
+      for (const n of names.sort().reverse().slice(KEEP_DAILY)) { try { await bkDir.removeEntry(n); } catch (e) { /* leave it */ } }
     }
   } catch (e) { bkState = e && (e.name === "NotAllowedError" || e.name === "SecurityError") ? "paused" : "broken"; }
   autoBusy = false; backupStatus();
@@ -373,25 +374,36 @@ async function autoOff() {
   bkDir = null; bkState = "off"; clearTimeout(autoT); try { await store.kvSet("backupDir", null); } catch (e) { /* already gone */ }
   listDrafts();
 }
+// The backup box on the start screen sits apart from the list of splits. It is one quiet line while all is well and
+// opens by itself whenever something needs a click (not turned on yet, paused, folder gone, or changes not backed up).
+let bkPinned = false, bkNeed = false;
 function backupStrip(ds) {
   const last = settings.lastBackup || 0, changed = ds.filter(d => (d.savedAt || 0) > last).length, folder = bkDir ? `“${bkDir.name}”` : "";
   const many = (n, a, b) => `${n} split${n === 1 ? a : b}`;
-  let due = changed > 0, text;
+  let due = false, good = false, text, info;
   if (bkState === "on") {
     const behind = ds.some(d => (d.savedAt || 0) > (settings.lastAuto || 0));
-    due = false;
-    text = !ds.length ? `Automatic backup is on (folder ${folder}). Nothing to back up yet.`
-      : behind ? `Automatic backup is on (folder ${folder}). Writing the latest changes…`
-      : `Automatic backup is on. Everything here is in the folder ${folder}, last written ${clock(settings.lastAutoAt || last)}.`;
+    good = ds.length > 0 && !behind;
+    text = !ds.length ? "Automatic backup is on · nothing to back up yet" : behind ? "Automatic backup is on · writing the latest changes…"
+      : `Automatic backup is on · last written ${clock(settings.lastAutoAt || last)}`;
+    info = `Folder ${folder}. After every save the app rewrites that day's backup file there. It keeps its newest ${KEEP_DAILY} daily files and removes older ones.`;
     if (behind) autoSoon();
-  } else if (bkState === "paused") { due = true; text = `Automatic backup is paused. The browser needs your OK to keep writing to the folder ${folder}.`; }
-  else if (bkState === "broken") { due = true; text = `Automatic backup has stopped: the folder ${folder} can't be written to. Choose the folder again.`; }
-  else text = !ds.length ? "Automatic backup is off on this device."
-    : !changed ? `Everything here is in the backup made ${clock(last)}.`
-    : last ? `${many(changed, " has", "s have")} changed since the last backup (${clock(last)}).`
-    : `${many(ds.length, " is", "s are")} saved only on this device. No backup has been made yet.`;
-  $("bkNote").hidden = !ds.length && !canAuto; $("bkNote").classList.toggle("due", due); $("bkText").textContent = text;
-  const auto = $("bkAuto"), now = $("bkNow");
+  } else if (bkState === "paused") { due = true; text = "Automatic backup is paused"; info = `The browser needs your OK to keep writing to the folder ${folder}.`; }
+  else if (bkState === "broken") { due = true; text = "Automatic backup has stopped"; info = `The folder ${folder} can't be written to. Choose the folder again.`; }
+  else {
+    due = changed > 0; good = ds.length > 0 && !changed;
+    text = !ds.length ? "Automatic backup is off on this device"
+      : !changed ? `Everything here is in the backup made ${clock(last)}`
+      : last ? `${many(changed, " has", "s have")} changed since the last backup (${clock(last)})`
+      : `${many(ds.length, " is", "s are")} saved only on this device. No backup has been made yet`;
+    info = canAuto ? "Turn on automatic backup once and pick a folder in iCloud Drive or Documents. The app then writes a backup after every save."
+      : "Each backup is a new file holding every split on this device. Save it to Files or iCloud Drive.";
+  }
+  const box = $("bkNote"), auto = $("bkAuto"), now = $("bkNow");
+  bkNeed = due || (canAuto && bkState === "off");
+  box.hidden = !ds.length && !canAuto; box.classList.toggle("due", due); box.open = bkNeed || bkPinned;
+  $("bkText").textContent = text; $("bkInfo").textContent = info; $("bkMark").textContent = good ? "✓" : "";
+  $("bkMore").hidden = bkNeed; $("bkMore").textContent = box.open ? "Hide" : "Details";
   auto.hidden = !canAuto;
   auto.textContent = bkState === "on" ? "Change folder…" : bkState === "paused" ? "Resume automatic backup" : bkState === "broken" ? "Choose the folder again…" : "Turn on automatic backup…";
   auto.classList.toggle("primary", bkState !== "on");
@@ -400,6 +412,9 @@ function backupStrip(ds) {
   now.classList.toggle("primary", !canAuto && changed > 0);
   $("bkOff").hidden = bkState === "off";
 }
+$("bkSum").addEventListener("click", e => {          // Details / Hide; it cannot be closed while something needs a click
+  e.preventDefault(); const box = $("bkNote"); bkPinned = !box.open; box.open = bkNeed || bkPinned; $("bkMore").textContent = box.open ? "Hide" : "Details";
+});
 $("bkAuto").addEventListener("click", () => (bkState === "paused" ? autoResume() : autoChoose()));
 $("bkOff").addEventListener("click", autoOff);
 async function restoreBackup(raw) {
