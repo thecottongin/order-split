@@ -29,6 +29,13 @@ Export PDF and Excel save there, and exporting the same order again on the same 
 from an earlier day is kept and the new one is named "… revised <date>". On an iPad the share sheet is used as before;
 saving to the same place in Files offers Replace.
 
+### A folder for each show
+
+With an order files folder in use, the order details have a **Show (folder)** choice. Pick **New show…** and name it
+(for example Myrtle Beach), and that split's order files go in a folder of that name inside the order files folder. The
+last show picked stays selected for every new split until **Home, no show** or another show is chosen. Each split
+remembers its own show, so an order written at a show and edited later still exports to that show's folder.
+
 ## Backup
 
 Saved splits live only on the device they were written on. A backup file holds every split and vendor setting on
