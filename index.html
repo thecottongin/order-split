@@ -169,6 +169,7 @@ dialog.vd[open]:not(:modal){position:fixed;top:8vh;left:0;right:0;margin:0 auto;
 .vgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px}
 .vgrid label{display:grid;gap:3px;font-size:12px;color:var(--muted);font-weight:600}.vgrid .wide{grid-column:span 2}
 .vgrid input,.vgrid select{font-size:16px;min-height:40px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:var(--paper);color:var(--ink);font-weight:500}
+.vgrid label[hidden]{display:none}
 .vgrid label.chk{display:flex;gap:8px;align-items:center;font-size:15px;color:var(--ink);font-weight:500}
 .vgrid label.chk input{min-height:0;width:20px;height:20px;padding:0}
 .sgwrap{display:inline-flex;align-items:center;gap:10px;white-space:nowrap}
@@ -201,7 +202,6 @@ dialog.vd[open]:not(:modal){position:fixed;top:8vh;left:0;right:0;margin:0 auto;
     <label>Ship date<input id="f_shipDate" type="date"></label>
     <label>Cancel date<input id="f_cancelDate" type="date"></label>
     <label class="wide">Ship to<select id="f_shipTo"></select></label>
-    <label class="wide" id="showField" hidden>Show (folder)<select id="f_show"></select></label>
     <label class="wide">Note<input id="f_note" autocomplete="off"></label>
     <div class="wide vcell"><span>Vendor details &amp; buying rules</span><button class="vbtn" id="vendorBtn" type="button" aria-haspopup="dialog"></button></div>
   </div>
@@ -294,6 +294,16 @@ table.sp{border-collapse:separate;border-spacing:0;width:max-content;min-width:1
   </div>
 </section>
 </div>
+<dialog class="vd" id="expDlg" aria-labelledby="expTitle">
+  <h2 id="expTitle">Save order PDF</h2>
+  <p style="margin-top:6px"><span id="expMain"></span> <button class="linkbtn" id="expChange" type="button" style="padding:0;margin-left:6px">Change…</button></p>
+  <div class="vgrid">
+    <label class="wide">Save in<select id="exp_show"></select></label>
+    <label class="wide" id="expNewWrap" hidden>Name of the new show folder<input id="exp_new" autocomplete="off" placeholder="Myrtle Beach"></label>
+  </div>
+  <p class="rule" id="expFile" style="font-size:13px;word-break:break-word"></p>
+  <div class="vact" style="gap:10px"><button class="btn" id="expCancel" type="button">Cancel</button><button class="btn primary" id="expSave" type="button">Save PDF</button></div>
+</dialog>
 <dialog class="vd" id="ordDlg" aria-labelledby="ordTitle">
   <h2 id="ordTitle">Where should order files go?</h2>
   <p id="ordText" style="font-size:15px;color:var(--ink);line-height:1.45;margin-top:8px"></p>

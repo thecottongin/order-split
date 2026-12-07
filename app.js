@@ -1,6 +1,6 @@
 {
 "use strict";
-const VERSION = "1.11.0";
+const VERSION = "1.12.0";
 const STORES = ["C", "NH", "LH", "D", "SV"];
 const NAMES = { C: "Corolla", NH: "Nags Head", LH: "Lighthouse", D: "Duck", SV: "Sanctuary" };
 const SHIP_TO = [
@@ -152,8 +152,8 @@ function cleanProfile(p) {
   if (p && p.packs && typeof p.packs === "object") for (const [k, v] of Object.entries(p.packs).slice(0, 20000)) if (/^[A-Za-z0-9.\-]{1,40}$/.test(k)) o.packs[k] = cleanPackN(v);
   return o;
 }
-// A buying show's name doubles as a folder name, so it is kept to plain letters, digits, spaces and . _ -
-const showName = v => String(v == null ? "" : v).replace(/[^A-Za-z0-9 ._-]+/g, " ").replace(/\s+/g, " ").trim().replace(/^[. ]+/, "").slice(0, 60).trim();
+// A buying show's name is a folder name inside the order files folder: no path or wildcard characters, no leading dot.
+const showName = v => String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f\/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().replace(/^[. ]+/, "").slice(0, 60).trim();
 const okKey = k => typeof k === "string" && /^[A-Za-z0-9#.\-]{1,80}$/.test(k);
 function cleanLine(l, extra) {
   if (!l || typeof l !== "object" || !okKey(l.key)) return null;
@@ -189,7 +189,8 @@ function cleanDraft(d) {
   return { key: `${vendorNo}|${printed}`, vendorNo, printed, fileName: str(d.fileName, 200), vendorName: str(d.vendorName, 120) || `Vendor ${vendorNo}`,
     lines, extra, qty, cost, retail, notes, pack, vendor: cleanVendor(d.vendor), rules: cleanRules(d.rules),
     header: { po: str(h.po, 60), by: str(h.by, 60), orderDate: isoOrNull(h.orderDate) || "", shipDate: isoOrNull(h.shipDate) || "", cancelDate: isoOrNull(h.cancelDate) || "",
-      shipTo: SHIP_TO.some(x => x[0] === h.shipTo) ? h.shipTo : "", note: str(h.note, 500), show: showName(h.show) },
+      shipTo: SHIP_TO.some(x => x[0] === h.shipTo) ? h.shipTo : "", note: str(h.note, 500),
+      show: h.show == null || (h.showSet !== true && !showName(h.show)) ? null : showName(h.show), showSet: h.showSet === true },   // show: the folder this split was last exported to; null = not exported yet
     warnings: (Array.isArray(d.warnings) ? d.warnings : []).slice(0, 4).map(w => str(w, 400)),
     createdAt: Number(d.createdAt) || Date.now(), savedAt: Math.min(Number(d.savedAt) || 0, Date.now()) || null };
 }
@@ -267,7 +268,7 @@ async function openPdf(file) {
       key, vendorNo: rep.vendorNo, printed: rep.printed, fileName: file.name, lines, extra: [], qty: {}, cost: {}, retail: {}, notes: {}, pack: {}, warnings,
       vendor: cleanVendor(settings.vendors[rep.vendorNo]), rules: cleanRules(settings.vendors[rep.vendorNo]),
       vendorName: settings.vendorNames[rep.vendorNo] || guessName(file.name, rep.vendorNo),
-      header: { po: "", by: "", orderDate: today(), shipDate: "", cancelDate: "", shipTo: settings.shipTo || "", note: "", show: showName(settings.show) },
+      header: { po: "", by: "", orderDate: today(), shipDate: "", cancelDate: "", shipTo: settings.shipTo || "", note: "", show: null, showSet: false },
       createdAt: Date.now(), savedAt: null,
     };
     const known = (settings.vendors[rep.vendorNo] || {}).packs || {};
@@ -451,7 +452,6 @@ function openSheet() {
   $("reportSub").textContent = `#${S.vendorNo}  ·  Restocking List printed ${S.printed}  ·  ${S.lines.length} lines`;
   $("reportSub").title = $("reportSub").textContent;
   for (const k of ["po", "by", "orderDate", "shipDate", "cancelDate", "note", "shipTo"]) $("f_" + k).value = S.header[k] || "";
-  S.header.show = showName(S.header.show); showOptions();
   $("saved").textContent = S.savedAt ? `Saved on this device · ${clock(S.savedAt)}` : "";
   applyDetails(); applyTextSize(); view.q = ""; $("q").value = ""; $("suggest").checked = !!settings.suggest; vendorSummary();
   renderHead(); render(); updateTotals();
@@ -871,17 +871,59 @@ async function writeOrderFile(blob, base, ext, show) {
     return { name, replaced, where: show ? `${ordDir.name} › ${show}` : ordDir.name };
   } catch (e) { return null; }
 }
-async function deliverOrder(blob, base, ext, type, show = S ? showName(S.header.show) : "") {
-  if (canAuto && !ordDir && !settings.ordersAsked) { ordPending = { blob, base, ext, type, show }; openOrd(); return; }      // first export on this device: ask once
-  if (ordDir) {
-    const r = await writeOrderFile(blob, base, ext, show);
-    if (r) { toast(`${r.replaced ? "Replaced today's file" : "Saved"} in the folder “${r.where}”: ${r.name}`, 10000, { label: "Open", run: () => window.open(URL.createObjectURL(blob), "_blank") }); return; }
-    await deliver(blob, base + ext, type);                 // could not write there: hand the file over the usual way, then say why
-    toast(`The folder “${ordDir.name}” couldn't be written to, so this file went to Downloads. See More, then Order files folder.`, 10000);
-    return;
-  }
+async function deliverOrder(blob, base, ext, type) {
+  if (canAuto && !ordDir && !settings.ordersAsked) { ordPending = { blob, base, ext, type }; openOrd(); return; }      // first export on this device: ask once
+  if (ordDir) { openExp({ blob, base, ext, type }); return; }                                                        // which folder: the main one or a show's
   deliver(blob, base + ext, type);
 }
+async function toDownloads(job) {                       // the folder could not be used: hand the file over the usual way, then say why
+  await deliver(job.blob, job.base + job.ext, job.type);
+  toast(`The folder “${ordDir ? ordDir.name : ""}” couldn't be written to, so this file went to Downloads. See More, then Order files folder.`, 10000);
+}
+/* Export asks where to save: the order files folder itself, or a show's folder inside it. The list is the folders that are
+   really in there (made here or in Finder). A split goes back to the folder it was last exported to; a split that has
+   never been exported starts on the folder picked last on this device, so a show stays selected until another show or
+   the main folder is picked. */
+const expd = $("expDlg"); let expJob = null, expPre = "";
+const closeExp = () => { if (expd.close) expd.close(); else expd.removeAttribute("open"); };
+async function openExp(job) {
+  const names = [];
+  try {
+    let p = ordDir.queryPermission ? await ordDir.queryPermission({ mode: "readwrite" }) : "granted";
+    if (p !== "granted" && ordDir.requestPermission) p = await ordDir.requestPermission({ mode: "readwrite" });   // the Export click allows asking
+    if (p !== "granted") throw new Error("not allowed");
+    for await (const [n, h] of ordDir.entries()) if (h.kind === "directory" && n && showName(n) === n) names.push(n);
+  } catch (e) { toDownloads(job); return; }
+  const own = S && S.header.show != null ? showName(S.header.show) : null;
+  expPre = own != null ? own : showName(settings.show);
+  const recent = (Array.isArray(settings.shows) ? settings.shows : []).map(showName).filter(n => names.includes(n));
+  const list = [...new Set([...recent, ...names.sort((a, b) => a.localeCompare(b)), expPre].filter(Boolean))];
+  const pdf = job.ext === ".pdf";
+  $("expTitle").textContent = pdf ? "Save order PDF" : "Save Excel file"; $("expSave").textContent = pdf ? "Save PDF" : "Save Excel";
+  $("expMain").textContent = `Order files folder: “${ordDir.name}”`; $("expFile").textContent = job.base + job.ext;
+  $("exp_show").innerHTML = `<option value="">Main folder, no show</option>` + list.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("") + `<option value="*new">New show folder…</option>`;
+  $("exp_show").value = expPre; $("exp_new").value = ""; $("expNewWrap").hidden = true;
+  expJob = job; if (expd.showModal) expd.showModal(); else expd.setAttribute("open", "");
+  $("expSave").focus();
+}
+$("exp_show").addEventListener("change", () => { const nw = $("exp_show").value === "*new"; $("expNewWrap").hidden = !nw; if (nw) $("exp_new").focus(); });
+$("exp_new").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("expSave").click(); } });
+$("expCancel").addEventListener("click", () => { expJob = null; closeExp(); });
+expd.addEventListener("close", () => { expJob = null; });
+$("expChange").addEventListener("click", () => { ordPending = expJob; expJob = null; closeExp(); openOrd(); });
+$("expSave").addEventListener("click", async () => {
+  const job = expJob; if (!job) return;
+  let v = $("exp_show").value;
+  if (v === "*new") { v = showName($("exp_new").value); if (!v) { $("exp_new").focus(); return; } }
+  expJob = null; closeExp();
+  const r = await writeOrderFile(job.blob, job.base, job.ext, v);
+  if (!r) { toDownloads(job); return; }
+  if (!S || S.header.show == null || v !== expPre) settings.show = v;          // picked here (not just carried by the split): it becomes the one new splits start on
+  if (S) { S.header.show = v; S.header.showSet = true; dirty(); }
+  if (v) settings.shows = [v, ...(Array.isArray(settings.shows) ? settings.shows : []).filter(n => n !== v)].slice(0, 40);
+  saveSettings();
+  toast(`${r.replaced ? "Replaced today's file" : "Saved"} in the folder “${r.where}”: ${r.name}`, 10000, { label: "Open", run: () => window.open(URL.createObjectURL(job.blob), "_blank") });
+});
 function openOrd() {
   $("ordText").textContent = ordDir ? `Export PDF and Excel save in the folder “${ordDir.name}”. Exporting the same order again on the same day replaces that day's file.`
     : "Pick a folder once, and Export PDF and Excel save there. Exporting the same order again on the same day then replaces that day's file instead of adding a copy. In Downloads, every export is a new file.";
@@ -889,47 +931,28 @@ function openOrd() {
   if (ordd.showModal) ordd.showModal(); else ordd.setAttribute("open", "");
 }
 const closeOrd = () => { if (ordd.close) ordd.close(); else ordd.removeAttribute("open"); };
-function sendPending() { const p = ordPending; ordPending = null; if (p) deliverOrder(p.blob, p.base, p.ext, p.type, p.show); }
+function sendPending() { const p = ordPending; ordPending = null; if (p) deliverOrder(p.blob, p.base, p.ext, p.type); }
 $("ordChoose").addEventListener("click", async () => {
   let h; try { h = await window.showDirectoryPicker({ id: "order-split-orders", mode: "readwrite", startIn: "documents" }); }
   catch (e) { if (e && e.name !== "AbortError") toast("That folder can't be used. Pick a folder inside Documents or iCloud Drive."); return; }
   try { await store.kvSet("ordersDir", h); } catch (e) { toast("This browser couldn't remember the folder, so exports keep going to Downloads."); return; }
-  const had = !!ordPending; ordDir = h; settings.ordersAsked = true; saveSettings(); closeOrd(); showOptions();
+  const had = !!ordPending; ordDir = h; settings.ordersAsked = true; saveSettings(); closeOrd();
   if (had) sendPending(); else toast(`Order files will be saved in the folder “${h.name}”.`, 6000);
 });
 $("ordDownloads").addEventListener("click", async () => {
   ordDir = null; settings.ordersAsked = true; saveSettings(); try { await store.kvSet("ordersDir", null); } catch (e) { /* already gone */ }
-  closeOrd(); showOptions(); sendPending();
+  closeOrd(); sendPending();
 });
-ordd.addEventListener("close", () => { const p = ordPending; ordPending = null; if (p) deliver(p.blob, p.base + p.ext, p.type); });   // closed with Escape: download this one, ask again next time
+ordd.addEventListener("close", () => {                    // closed with Escape: back to the folder choice if a folder is set, else download this one and ask again next time
+  const p = ordPending; ordPending = null; if (!p) return;
+  if (ordDir) openExp(p); else deliver(p.blob, p.base + p.ext, p.type);
+});
 $("ordersMenu").addEventListener("click", openOrd);
 async function ordInit() {
   $("ordersMenu").hidden = !canAuto; if (!canAuto) return;
   try { ordDir = await store.kvGet("ordersDir"); } catch (e) { ordDir = null; }
   if (!ordDir || typeof ordDir.getFileHandle !== "function") ordDir = null;
-  showOptions();
 }
-/* Shows. With an order files folder in use, each split carries the buying show it was written at, and its order files go
-   in a folder of that name inside the order files folder. The last show picked on this device is pre-selected on every
-   new split until "Home, no show" or another show is chosen. */
-function showOptions() {
-  $("showField").hidden = !ordDir;
-  const cur = S ? showName(S.header.show) : "", list = [...new Set([...(Array.isArray(settings.shows) ? settings.shows : []).map(showName), cur].filter(Boolean))];
-  $("f_show").innerHTML = `<option value="">Home, no show</option>` + list.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("") + `<option value="*new">New show…</option>`;
-  $("f_show").value = cur;
-}
-$("f_show").addEventListener("change", () => {
-  if (!S) return;
-  let v = $("f_show").value;
-  if (v === "*new") {
-    v = showName(prompt("Name of the show. Order files written there go in a folder with this name.", "") || "");
-    if (!v) { showOptions(); return; }                                // cancelled or nothing usable typed: leave it as it was
-  }
-  S.header.show = v; settings.show = v;
-  if (v) settings.shows = [v, ...(Array.isArray(settings.shows) ? settings.shows : []).filter(n => n !== v)].slice(0, 40);
-  saveSettings(); showOptions(); dirty();
-  toast(v ? `Order files for this split go in the folder “${ordDir ? ordDir.name + " › " : ""}${v}”. New splits start with ${v} selected.` : "Order files for this split go in the main order files folder. New splits start with no show selected.", 6000);
-});
 function download(blob, name) {
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();

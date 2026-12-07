@@ -31,10 +31,10 @@ saving to the same place in Files offers Replace.
 
 ### A folder for each show
 
-With an order files folder in use, the order details have a **Show (folder)** choice. Pick **New show…** and name it
-(for example Myrtle Beach), and that split's order files go in a folder of that name inside the order files folder. The
-last show picked stays selected for every new split until **Home, no show** or another show is chosen. Each split
-remembers its own show, so an order written at a show and edited later still exports to that show's folder.
+With an order files folder in use, **Export PDF** and **Excel** ask where to save: the main folder, or a show's folder
+inside it. The list shows the folders that are in the order files folder, whether they were made here with **New show
+folder…** or in Finder. The folder picked last stays selected for new orders until another show or the main folder is
+picked. An order that has been exported before goes back to its own folder, so a later edit lands beside the original.
 
 ## Backup
 
