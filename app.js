@@ -1,6 +1,6 @@
 {
 "use strict";
-const VERSION = "1.6.0";
+const VERSION = "1.7.0";
 const STORES = ["C", "NH", "LH", "D", "SV"];
 const NAMES = { C: "Corolla", NH: "Nags Head", LH: "Lighthouse", D: "Duck", SV: "Sanctuary" };
 const SHIP_TO = [
@@ -630,20 +630,48 @@ tbl.addEventListener("input", e => {
     dirty();
   }
 });
-tbl.addEventListener("focusin", e => { if (e.target.classList.contains("q")) setTimeout(() => e.target.select(), 0); });
+// Tapping an order box selects its number so typing replaces it. The check matters: select() also takes focus, so a late
+// one must not pull the cursor back from a box the buyer has already moved on to, or re-select a digit just typed.
+tbl.addEventListener("focusin", e => { const t = e.target; if (!t.classList.contains("q")) return; const v = t.value;
+  setTimeout(() => { if (document.activeElement === t && t.value === v) t.select(); }, 0); });
 tbl.addEventListener("change", e => {                // leaving the retail box: show the price in full, or the report's price if it was cleared
   const inp = e.target; if (!inp.classList.contains("retail")) return;
   const tb = inp.closest("tbody.item"), l = tb && byKey.get(tb.dataset.key); if (!l) return;
   const r = lineRetail(l); inp.value = r ? Number(r).toFixed(2) : "";
 });
+// Moving around like a spreadsheet. In an order box the four arrow keys go to the box beside, above or below;
+// Return goes down and Shift+Return up. In a note, retail or cost box, Up and Down go to the same box on the next item
+// (Left and Right keep moving the cursor through the text there). Tab still steps through every box in order.
+const itemBeside = (tb, dir) => { let n = tb; do { n = dir > 0 ? n.nextElementSibling : n.previousElementSibling; } while (n && !(n.tagName === "TBODY" && n.classList.contains("item"))); return n; };
 tbl.addEventListener("keydown", e => {
-  if (e.key !== "Enter" || !e.target.classList.contains("q")) return;
+  const t = e.target, tb = t.tagName === "INPUT" && t.closest("tbody.item"); if (!tb) return;
+  if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+  const isQ = t.classList.contains("q"), enter = e.key === "Enter" && isQ;
+  if (e.shiftKey && !enter) return;                                   // Shift+arrow keeps selecting text
+  let dir = 0, side = 0;
+  if (e.key === "ArrowDown" || (enter && !e.shiftKey)) dir = 1;
+  else if (e.key === "ArrowUp" || (enter && e.shiftKey)) dir = -1;
+  else if (isQ && e.key === "ArrowRight") side = 1;
+  else if (isQ && e.key === "ArrowLeft") side = -1;
+  else return;
+  let to = null;
+  if (side) { const boxes = [...tb.querySelectorAll("input.q")]; to = boxes[boxes.indexOf(t) + side] || null; }
+  else {
+    const kind = isQ ? `input.q[data-s="${t.dataset.s}"]` : ["note", "retail", "cost"].map(c => t.classList.contains(c) && "input." + c).find(Boolean);
+    if (!kind) return;
+    for (let n = itemBeside(tb, dir); n && !to; n = itemBeside(n, dir)) to = n.querySelector(kind);
+  }
   e.preventDefault();
-  let nx = e.target.closest("tbody").nextElementSibling;
-  while (nx && nx.tagName !== "TBODY") nx = nx.nextElementSibling;
-  const i = nx && nx.querySelector(`input.q[data-s="${e.target.dataset.s}"]`);
-  if (i) i.focus(); else e.target.blur();
+  if (!to) { if (enter) t.blur(); return; }                            // at an edge: stay put
+  to.focus({ preventScroll: true });
+  if (to.classList.contains("note")) to.setSelectionRange(to.value.length, to.value.length); else to.select();     // a note keeps its text: the cursor goes to the end
+  showItem(to.closest("tbody.item")); to.scrollIntoView({ block: "nearest", inline: "nearest" });
 });
+function showItem(tb) {                  // keep the whole item (name, last-sold and order rows) clear of the pinned header
+  const g = $("grid"), gr = g.getBoundingClientRect(), r = tb.getBoundingClientRect(), head = tbl.tHead ? tbl.tHead.getBoundingClientRect().height : 0;
+  if (r.top < gr.top + head) g.scrollTop -= gr.top + head - r.top + 2;
+  else if (r.bottom > gr.bottom - 8) g.scrollTop += r.bottom - gr.bottom + 8;
+}
 tbl.addEventListener("change", e => {
   const sel = e.target; if (!sel.classList.contains("pack")) return;
   const tb = sel.closest("tbody.item"), key = tb.dataset.key, l = byKey.get(key); if (!l) return;

@@ -35,6 +35,12 @@ are kept.
   Back up all splits) opens the share sheet; save the file to Files or iCloud Drive. The start screen says how many
   splits have changed since the last backup.
 
+## Moving between boxes
+
+In an order box, the arrow keys move to the box beside, above or below, the way a spreadsheet does. Return moves
+down and Shift+Return moves up. In a note, retail or cost box, the Up and Down arrows move to the same box on the next
+item. Tab steps through every box in order.
+
 ## Retail price
 
 The Retail box on each item can be changed when a cost increase calls for a new retail. A changed price shows in
