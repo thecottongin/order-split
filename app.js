@@ -1,6 +1,6 @@
 {
 "use strict";
-const VERSION = "1.8.0";
+const VERSION = "1.10.0";
 const STORES = ["C", "NH", "LH", "D", "SV"];
 const NAMES = { C: "Corolla", NH: "Nags Head", LH: "Lighthouse", D: "Duck", SV: "Sanctuary" };
 const SHIP_TO = [
@@ -198,9 +198,10 @@ const draftTotals = d => {
   return { units, dollars };
 };
 
-function toast(msg, ms = 3800) {
-  const t = $("toast"); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, ms);
+function toast(msg, ms = 3800, act) {             // act: an optional { label, run } button shown beside the message
+  const t = $("toast"); t.textContent = msg;
+  if (act) { const b = document.createElement("button"); b.type = "button"; b.textContent = act.label; b.addEventListener("click", () => { t.hidden = true; act.run(); }); t.appendChild(b); }
+  t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, ms);
 }
 async function saveSettings() { try { await store.kvSet("settings", settings); } catch (e) { /* storage unavailable */ } }
 
@@ -443,9 +444,10 @@ function openSheet() {
   if (!S.rules || (prof && !S.rules.pack && !S.rules.min)) S.rules = cleanRules(prof);
   $("warn").hidden = !S.warnings.length; $("warnText").textContent = S.warnings.join(" ");
   order = new Map(S.lines.map((l, i) => [l.key, i]));
-  $("home").hidden = true; $("sheet").hidden = false; $("whoHome").hidden = true; $("whoSheet").hidden = false; $("sheetActs").hidden = false;
+  $("home").hidden = true; $("sheet").hidden = false; $("whoHome").hidden = true; $("whoSheet").hidden = false; $("sheetActs").hidden = false; $("closeSheet").hidden = false;
   $("vendorName").value = S.vendorName;
   $("reportSub").textContent = `#${S.vendorNo}  ·  Restocking List printed ${S.printed}  ·  ${S.lines.length} lines`;
+  $("reportSub").title = $("reportSub").textContent;
   for (const k of ["po", "by", "orderDate", "shipDate", "cancelDate", "note", "shipTo"]) $("f_" + k).value = S.header[k] || "";
   $("saved").textContent = S.savedAt ? `Saved on this device · ${clock(S.savedAt)}` : "";
   applyDetails(); applyTextSize(); view.q = ""; $("q").value = ""; $("suggest").checked = !!settings.suggest; vendorSummary();
@@ -453,7 +455,7 @@ function openSheet() {
 }
 function closeSheet() {
   flushSave(); S = null;
-  $("sheet").hidden = true; $("home").hidden = false; $("whoHome").hidden = false; $("whoSheet").hidden = true; $("sheetActs").hidden = true;
+  $("sheet").hidden = true; $("home").hidden = false; $("whoHome").hidden = false; $("whoSheet").hidden = true; $("sheetActs").hidden = true; $("closeSheet").hidden = true;
   listDrafts();
 }
 
@@ -692,7 +694,7 @@ tbl.addEventListener("change", e => {
   const tb = sel.closest("tbody.item"), key = tb.dataset.key, l = byKey.get(key); if (!l) return;
   if (sel.value === "") delete S.pack[key]; else S.pack[key] = cleanPackN(sel.value);
   sel.classList.toggle("set", sel.value !== ""); setHints(tb, l);
-  if (/^[A-Za-z0-9.\-]{1,40}$/.test(l.item)) { const pr = profile(S.vendorNo); pr.packs = pr.packs || {}; if (sel.value === "") delete pr.packs[l.item]; else pr.packs[l.item] = cleanPackN(sel.value); saveSettings(); }
+  if (!l.extra && /^[A-Za-z0-9.\-]{1,40}$/.test(l.item)) { const pr = profile(S.vendorNo); pr.packs = pr.packs || {}; if (sel.value === "") delete pr.packs[l.item]; else pr.packs[l.item] = cleanPackN(sel.value); saveSettings(); }
   setQty(tb, l); updateTotals(); dirty();
 });
 tbl.addEventListener("click", e => {
@@ -712,9 +714,9 @@ tbl.addEventListener("click", e => {
   if (nt && !e.target.closest("button")) nt.classList.toggle("open");
 });
 $("addItem").addEventListener("click", () => {
-  const l = { key: "x" + Date.now(), extra: true, item: "", vendor: "", desc: "", retail: null, cost: null, stores: {}, nLines: 1, line: 1, notes: "", activity: "New item", firstSale: null };
+  const l = { key: "x" + Date.now(), extra: true, item: "NEW", vendor: "", desc: "", retail: null, cost: null, stores: {}, nLines: 1, line: 1, notes: "", activity: "New item", firstSale: null };
   S.extra.push(l); render(); dirty();
-  const tb = tbl.querySelector(`tbody[data-key="${l.key}"]`); if (tb) { tb.scrollIntoView({ block: "center" }); tb.querySelector("input").focus(); }
+  const tb = tbl.querySelector(`tbody[data-key="${l.key}"]`); if (tb) { tb.scrollIntoView({ block: "center" }); (tb.querySelector('input[data-f="desc"]') || tb.querySelector("input")).focus(); }
 });
 
 /* header fields, toolbar */
@@ -724,7 +726,7 @@ for (const k of ["po", "by", "orderDate", "shipDate", "cancelDate", "note", "shi
     if (k === "shipTo") { settings.shipTo = e.target.value; saveSettings(); }
   });
 }
-$("f_shipTo").innerHTML = `<option value="">Choose ship-to…</option>` + SHIP_TO.map(([c, n, a]) => `<option value="${c}">${c} · ${n} — ${esc(a)}</option>`).join("");
+$("f_shipTo").innerHTML = `<option value="">Choose ship-to…</option>` + SHIP_TO.map(([c, , a]) => `<option value="${c}">${esc(a)}</option>`).join("");
 $("vendorName").addEventListener("input", e => { S.vendorName = e.target.value; settings.vendorNames[S.vendorNo] = e.target.value; dirty(); saveSettings(); });
 $("q").addEventListener("input", e => { view.q = e.target.value; clearTimeout(view.t); view.t = setTimeout(render, 180); });
 $("sort").addEventListener("change", e => { view.sort = e.target.value; render(); });
@@ -844,6 +846,64 @@ function deliver(blob, name, type) {      // resolves true when the file was han
   }
   download(blob, name); return Promise.resolve(true);
 }
+/* Order files folder. A browser download can never replace a file: exporting twice leaves "Order (1).pdf" beside the
+   first. Where the browser can write to a folder the buyer picks (Chrome on a Mac or PC), Export PDF and Excel save there
+   instead, and exporting the same order again on the same day replaces that day's file. A file from an earlier day is
+   kept, and the new one is named "... revised <date>". Everywhere else, and whenever the folder cannot be written, the
+   file goes out the usual way. */
+let ordDir = null, ordPending = null;
+const ordd = $("ordDlg");
+const isToday = ms => { const a = new Date(ms), b = new Date(); return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); };
+async function writeOrderFile(blob, base, ext) {
+  try {
+    let p = ordDir.queryPermission ? await ordDir.queryPermission({ mode: "readwrite" }) : "granted";
+    if (p !== "granted" && ordDir.requestPermission) p = await ordDir.requestPermission({ mode: "readwrite" });   // the Export click allows asking
+    if (p !== "granted") return null;
+    const had = async n => { try { return await (await ordDir.getFileHandle(n)).getFile(); } catch (e) { return null; } };
+    let name = base + ext, old = await had(name), replaced = !!old;
+    if (old && !isToday(old.lastModified)) { name = `${base} revised ${today()}${ext}`; replaced = !!(await had(name)); }
+    const w = await (await ordDir.getFileHandle(name, { create: true })).createWritable();
+    await w.write(blob); await w.close();
+    return { name, replaced };
+  } catch (e) { return null; }
+}
+async function deliverOrder(blob, base, ext, type) {
+  if (canAuto && !ordDir && !settings.ordersAsked) { ordPending = { blob, base, ext, type }; openOrd(); return; }      // first export on this device: ask once
+  if (ordDir) {
+    const r = await writeOrderFile(blob, base, ext);
+    if (r) { toast(`${r.replaced ? "Replaced today's file" : "Saved"} in the folder “${ordDir.name}”: ${r.name}`, 10000, { label: "Open", run: () => window.open(URL.createObjectURL(blob), "_blank") }); return; }
+    await deliver(blob, base + ext, type);                 // could not write there: hand the file over the usual way, then say why
+    toast(`The folder “${ordDir.name}” couldn't be written to, so this file went to Downloads. See More, then Order files folder.`, 10000);
+    return;
+  }
+  deliver(blob, base + ext, type);
+}
+function openOrd() {
+  $("ordText").textContent = ordDir ? `Export PDF and Excel save in the folder “${ordDir.name}”. Exporting the same order again on the same day replaces that day's file.`
+    : "Pick a folder once, and Export PDF and Excel save there. Exporting the same order again on the same day then replaces that day's file instead of adding a copy. In Downloads, every export is a new file.";
+  $("ordChoose").textContent = ordDir ? "Change folder…" : "Choose a folder…"; $("ordDownloads").textContent = ordDir ? "Use Downloads instead" : "Keep using Downloads";
+  if (ordd.showModal) ordd.showModal(); else ordd.setAttribute("open", "");
+}
+const closeOrd = () => { if (ordd.close) ordd.close(); else ordd.removeAttribute("open"); };
+function sendPending() { const p = ordPending; ordPending = null; if (p) deliverOrder(p.blob, p.base, p.ext, p.type); }
+$("ordChoose").addEventListener("click", async () => {
+  let h; try { h = await window.showDirectoryPicker({ id: "order-split-orders", mode: "readwrite", startIn: "documents" }); }
+  catch (e) { if (e && e.name !== "AbortError") toast("That folder can't be used. Pick a folder inside Documents or iCloud Drive."); return; }
+  try { await store.kvSet("ordersDir", h); } catch (e) { toast("This browser couldn't remember the folder, so exports keep going to Downloads."); return; }
+  const had = !!ordPending; ordDir = h; settings.ordersAsked = true; saveSettings(); closeOrd();
+  if (had) sendPending(); else toast(`Order files will be saved in the folder “${h.name}”.`, 6000);
+});
+$("ordDownloads").addEventListener("click", async () => {
+  ordDir = null; settings.ordersAsked = true; saveSettings(); try { await store.kvSet("ordersDir", null); } catch (e) { /* already gone */ }
+  closeOrd(); sendPending();
+});
+ordd.addEventListener("close", () => { const p = ordPending; ordPending = null; if (p) deliver(p.blob, p.base + p.ext, p.type); });   // closed with Escape: download this one, ask again next time
+$("ordersMenu").addEventListener("click", openOrd);
+async function ordInit() {
+  $("ordersMenu").hidden = !canAuto; if (!canAuto) return;
+  try { ordDir = await store.kvGet("ordersDir"); } catch (e) { ordDir = null; }
+  if (!ordDir || typeof ordDir.getFileHandle !== "function") ordDir = null;
+}
 function download(blob, name) {
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -854,7 +914,9 @@ const vendorLines = () => { const V = S.vendor || {};
   return [V.address, V.city, [V.phone && `Phone ${V.phone}`, V.fax && `Fax ${V.fax}`].filter(Boolean).join("  ·  "), V.email, V.rep && `Rep: ${V.rep}`].map(pdfSafe).filter(Boolean); };
 const orderedLines = () => allLines().filter(l => lineQty(l.key) > 0);
 const descFor = l => (l.desc || "") + (l.nLines > 1 ? ` (line ${l.line} of ${l.nLines})` : "");
-const shipToText = () => { const s = SHIP_TO.find(x => x[0] === S.header.shipTo); return s ? [`${s[0]} · ${s[1]}`, s[2]] : ["Not chosen", ""]; };
+// Ship-to prints as the company name over the street address. The store initial and store name are left off on purpose:
+// an address is not always the store its code suggests (7005 Caratoke Hwy is the warehouse).
+const shipToText = () => { const s = SHIP_TO.find(x => x[0] === S.header.shipTo); return s ? [BILL_TO[0], s[2]] : ["Not chosen", ""]; };
 
 $("exportPdf").addEventListener("click", () => {
   const ls = orderedLines();
@@ -941,7 +1003,7 @@ $("exportPdf").addEventListener("click", () => {
     doc.setFont("helvetica", "normal"); doc.setTextColor(110);
     doc.text(pdfSafe(`${S.vendorName} #${S.vendorNo}  ·  page ${p} of ${n}`), W - 36, Hh - 24, { align: "right" });
   }
-  deliver(doc.output("blob"), baseName() + ".pdf", "application/pdf");
+  deliverOrder(doc.output("blob"), baseName(), ".pdf", "application/pdf");
 });
 
 /* ---------- paper worksheet: the whole sheet, with empty boxes to write in ---------- */
@@ -983,10 +1045,10 @@ function buildWorksheet() {
   field("PO#", pdfSafe(H.po), M, 104); field("By", pdfSafe(H.by), M + 104, 104);
   field("Order date", fmtFull(H.orderDate), M + 208, 92); field("Ship date", fmtFull(H.shipDate), M + 300, 92); field("Cancel date", fmtFull(H.cancelDate), M + 392, 92);
   const st = SHIP_TO.find(x => x[0] === H.shipTo), sx = M + 484;
-  doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(...GREY); doc.text(st ? "SHIP TO" : "SHIP TO (CIRCLE ONE)", sx, 76);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(...GREY); doc.text("SHIP TO", sx, 76);
   doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.setTextColor(...INK);
-  if (st) { doc.text(`${st[0]} · ${st[1]}`, sx, 90); doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.text(st[2], sx, 100); }
-  else doc.text(SHIP_TO.map(x => x[0]).join("        "), sx, 90);
+  if (st) { doc.text(BILL_TO[0], sx, 90); doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.text(st[2], sx, 100); }
+  else { doc.setDrawColor(150); doc.setLineWidth(0.5); doc.line(sx, 96, W - M, 96); }                 // not chosen yet: a line to write the address on
   doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(...GREY);
   const hn = pdfSafe(H.note);
   doc.text(hn ? doc.splitTextToSize(`Note: ${hn}`, 470)[0] : "OH = on hand.  YTD = sold this year.  LY = sold last year.  Last sold = last sale at that store.  Write each store's quantity in its Order box; Qty is the line total.", M, 111);
@@ -1146,7 +1208,7 @@ $("exportXlsx").addEventListener("click", () => {
   ws["!cols"] = [10, 16, 36, 9, 9, 6, 6, 6, 6, 6, 7, 11, 40].map(w => ({ wch: w }));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Order Split");
   const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
-  deliver(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), baseName() + ".xlsx",
+  deliverOrder(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), baseName(), ".xlsx",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 });
 
@@ -1162,7 +1224,7 @@ $("saveDraftFile").addEventListener("click", () => {
   settings.vendors = (settings.vendors && typeof settings.vendors === "object") ? settings.vendors : {};
   settings.sg = cleanSg(settings.sg); sgSummary();
   $("wrongBrowser").hidden = !(isMacSafari && !settings.safariOk);
-  await autoInit();
+  await autoInit(); await ordInit();
   listDrafts();
   try { const b = await (await fetch("logo.png")).blob(); const r = new FileReader(); r.onload = () => { logoData = r.result; }; r.readAsDataURL(b); } catch (e) { /* export without logo */ }
 })();

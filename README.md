@@ -17,8 +17,17 @@ Install it once while online, then use the installed app:
 Use one browser per device. Each browser keeps its own saved splits, so a split saved in Chrome does not appear in
 Safari. If the app is opened in Safari on a Mac, the start screen says so and points back to Chrome.
 
-Splits save automatically inside the installed app on that device. Use **More → Save draft file** to keep a copy
+Splits save automatically inside the installed app on that device. **Close**, at the top left of a split, returns to
+the start screen. Use **More → Save draft file** to keep a copy
 of one split or AirDrop it to another buyer.
+
+## Order files folder (MacBook, Chrome)
+
+A browser download can never replace a file, so exporting twice leaves two copies in Downloads. In Chrome on a MacBook
+the first export asks where order files should go. Once a folder is chosen (More → Order files folder changes it),
+Export PDF and Excel save there, and exporting the same order again on the same day replaces that day's file. A file
+from an earlier day is kept and the new one is named "… revised <date>". On an iPad the share sheet is used as before;
+saving to the same place in Files offers Replace.
 
 ## Backup
 
@@ -37,6 +46,11 @@ itself and turns amber when something needs a click.
 - **iPad: one tap.** Safari on iPad cannot write to a folder by itself. **Back up now** on the start screen (or More →
   Back up all splits) opens the share sheet; save the file to Files or iCloud Drive. The start screen says how many
   splits have changed since the last backup.
+
+## Ship-to and new items
+
+Ship-to is chosen by street address and prints as "The Cotton Gin" over that address, with no store initial or store
+name. **Add item** starts a new line with NEW as its item number.
 
 ## Moving between boxes
 

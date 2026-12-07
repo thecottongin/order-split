@@ -1,5 +1,5 @@
 /* Keeps the whole app on the device so it opens and works with no signal. Bump CACHE on every release. */
-const CACHE = "order-split-1.8.0";
+const CACHE = "order-split-1.10.0";
 const ASSETS = ["./", "index.html", "app.js", "parser.js", "manifest.webmanifest", "logo.png",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png",
   "vendor/pdf.min.js", "vendor/pdf.worker.min.js", "vendor/jspdf.umd.min.js", "vendor/jspdf.plugin.autotable.min.js", "vendor/xlsx.full.min.js"];
