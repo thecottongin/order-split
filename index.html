@@ -21,10 +21,10 @@
    TYPE   system sans with tabular figures; LAYOUT top bar, order details, toolbar, one scrolling grid */
 :root{color-scheme:light;--paper:#ffffff;--ink:#17181b;--muted:#6b6f76;--line:#dcdde0;--rule:#2b2d31;--stock:#f2f3f4;--date:#fafafa;
   --qty:#e8eef7;--hl:#ffe680;--hlb:#d9b800;--negbg:#fde2e1;--neg:#c00000;--amber:#fff1cc;--note:#7a4b00;--red:#e54c56;--redink:#c2323d;
-  --head:#2f3136;--focus:rgba(229,76,86,.55);--overbg:rgba(229,76,86,.07);--extra:#f3f6fb;--okbg:#d8f1de;--ok:#0f5a27}
+  --head:#2f3136;--focus:rgba(229,76,86,.55);--overbg:rgba(229,76,86,.07);--extra:#f3f6fb;--okbg:#d8f1de;--ok:#0f5a27;--chk:#17913f;--x:#d3202c}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#141518;--ink:#ececef;--muted:#9a9ea6;--line:#30333a;--rule:#c9cbd0;
   --stock:#1d1f23;--date:#18191c;--qty:#1c2736;--hl:#5c4c0c;--hlb:#a88d1c;--negbg:#4a1f22;--neg:#ff8f8f;--amber:#45380f;--note:#e6b866;
-  --redink:#ff7b84;--head:#0c0d0f;--extra:#191d24;--okbg:#17402a;--ok:#9be3b0}}
+  --redink:#ff7b84;--head:#0c0d0f;--extra:#191d24;--okbg:#17402a;--ok:#9be3b0;--chk:#63d987;--x:#ff7b84}}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
@@ -148,7 +148,12 @@ dialog.vd[open]:not(:modal){position:fixed;top:8vh;left:0;right:0;margin:0 auto;
 .vd h2{margin:0 0 2px;font-size:19px}.vd h3{margin:16px 0 8px;font-size:15px}.vd p{margin:0 0 12px;font-size:13px;color:var(--muted)}
 .vgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px}
 .vgrid label{display:grid;gap:3px;font-size:12px;color:var(--muted);font-weight:600}.vgrid .wide{grid-column:span 2}
-.vgrid input{font-size:16px;min-height:40px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:var(--paper);color:var(--ink);font-weight:500}
+.vgrid input,.vgrid select{font-size:16px;min-height:40px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:var(--paper);color:var(--ink);font-weight:500}
+.vgrid label.chk{display:flex;gap:8px;align-items:center;font-size:15px;color:var(--ink);font-weight:500}
+.vgrid label.chk input{min-height:0;width:20px;height:20px;padding:0}
+.sgwrap{display:inline-flex;align-items:center;gap:10px;white-space:nowrap}
+.sgbtn{font-size:13px;padding:4px 0;text-decoration:underline;text-underline-offset:3px}
+.vd .rule{margin:14px 0 0;font-size:14px;color:var(--ink);background:var(--extra);border-radius:10px;padding:10px 12px;line-height:1.45}
 .vact{position:sticky;bottom:0;display:flex;justify-content:flex-end;padding:12px 0 18px;margin-top:6px;background:var(--paper)}
 .tools{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:8px max(16px,env(safe-area-inset-left));border-bottom:1px solid var(--line)}
 .tools input[type=search]{font-size:16px;min-height:38px;border:1px solid var(--line);border-radius:8px;padding:0 10px;width:220px;background:var(--paper)}
@@ -191,7 +196,8 @@ dialog.vd[open]:not(:modal){position:fixed;top:8vh;left:0;right:0;margin:0 auto;
     </select>
     <label class="chk"><input type="checkbox" id="hideInactive" checked>Hide no-activity items</label>
     <label class="chk"><input type="checkbox" id="onlyOrdered">Only ordered</label>
-    <label class="chk"><input type="checkbox" id="suggest">Suggest quantities</label>
+    <span class="sgwrap"><label class="chk"><input type="checkbox" id="suggest">Suggest quantities</label>
+    <button class="linkbtn sgbtn" id="sgBtn" type="button" aria-haspopup="dialog" title="How suggestions are worked out"></button></span>
     <span class="hid" id="hiddenCount"></span>
     <div class="tsz" id="tsz" role="group" aria-label="Text size"><span>Text size</span><button data-z="1" style="font-size:13px" aria-label="Standard text">A</button><button data-z="1.15" style="font-size:16px" aria-label="Large text">A</button><button data-z="1.3" style="font-size:19px" aria-label="Extra large text">A</button></div>
     <div class="totals" id="totals"></div>
@@ -209,16 +215,19 @@ table.sp{border-collapse:separate;border-spacing:0;width:max-content;min-width:1
 .sp thead tr.g td{position:sticky;top:0;z-index:5;background:var(--head);border-bottom:0}
 .sp td{padding:0 6px;height:24px;border-bottom:1px solid var(--line);white-space:nowrap}
 .sp td.num,.sp thead tr.c th{padding:0 3px}
-.sp col.st{width:32px}.sp col.it{width:66px}.sp col.ds{width:196px}.sp col.rt{width:58px}.sp col.ct{width:70px}.sp col.fs{width:70px}
+.sp col.st{width:32px}.sp col.it{width:66px}.sp col.ds{width:196px}.sp col.rt{width:66px}.sp col.ct{width:70px}.sp col.fs{width:70px}
 .sp .bs{border-left:2px solid var(--rule)}
 .sp tbody tr.s td{background:var(--stock)}
 .sp tbody tr.s td.num{text-align:center;font-weight:700}
 .sp tbody tr.s td.ly{color:var(--muted);font-weight:400}
-.sp tbody tr.s td.neg{color:var(--neg);background:var(--negbg)}
+.sp tbody tr.s td.neg{color:var(--neg)}
 .sp td.it{font-weight:700}.sp td.ds{font-weight:700;overflow:hidden;text-overflow:ellipsis;max-width:196px}
 .sp td.ds.rep{background:var(--amber)!important}
 .sp td.r{text-align:right}
 .sp td.cst input{width:58px;font-size:16px;border:1px solid var(--line);border-radius:6px;padding:0 4px;height:21px;text-align:right;background:var(--paper)}
+.sp td.rtl{padding-left:2px;padding-right:2px}
+.sp td.rtl input{width:58px;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:0 4px;height:21px;text-align:right;background:var(--paper);color:var(--ink)}
+.sp td.rtl input.chg{background:var(--hl);border-color:var(--hlb);font-weight:700}
 .sp tbody tr.d td{background:var(--date);height:20px;font-size:12px;border-bottom-color:transparent}
 .sp tbody tr.d td.dt{text-align:center;color:var(--ink)}.sp tbody tr.d td.dt.old{color:var(--muted)}
 .sp td.nt{color:var(--muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;max-width:196px;cursor:pointer}
@@ -235,11 +244,11 @@ table.sp{border-collapse:separate;border-spacing:0;width:max-content;min-width:1
 .sp td.nb input.has{border-style:solid;background:var(--paper);color:var(--note);font-weight:600}
 .sp td.nb input::placeholder{color:var(--muted);font-weight:400}
 .sp td.qt{background:var(--qty)!important;text-align:center;font-size:16px;font-weight:800;line-height:1.05}
-.sp td.qt.ok{background:var(--okbg)!important;color:var(--ok)}
-.sp td.qt.bad{background:var(--negbg)!important;color:var(--neg)}
-.sp td.qt small{display:block;font-size:11px;font-weight:700}
+.sp td.qt .mk{font-size:17px;font-weight:900;margin-left:2px}
+.sp td.qt .mk.ok{color:var(--chk)}.sp td.qt .mk.bad{color:var(--x)}
 .sp .use{border:1px dashed var(--muted);background:transparent;border-radius:7px;height:28px;padding:0 8px;font-size:13px;font-weight:600;color:var(--muted)}
 .sp td.in input::placeholder{color:var(--muted);font-weight:400;opacity:.75}
+.sp td.in input.ph2::placeholder{color:var(--ok);font-weight:700;font-size:14px;opacity:1}
 .sp td.pk{padding:3px 4px}
 .sp .pack{width:100%;height:28px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted);font-size:12px;text-align:center;text-align-last:center;padding:0 2px;-webkit-appearance:none;appearance:none}
 .sp .pack.set{border-color:var(--line);color:var(--ink);font-weight:700;background:var(--paper)}
@@ -262,6 +271,25 @@ table.sp{border-collapse:separate;border-spacing:0;width:max-content;min-width:1
   </div>
 </section>
 </div>
+<dialog class="vd" id="sgDlg" aria-labelledby="sgTitle">
+  <h2 id="sgTitle">Suggested quantities</h2>
+  <p>How the grey suggested numbers are worked out. Kept on this device for every vendor.</p>
+  <div class="vgrid">
+    <label class="wide">Sales to go by<select id="sg_basis">
+      <option value="max">Higher of this year and last year</option>
+      <option value="ly">Last year</option>
+      <option value="ytd">This year so far</option>
+      <option value="avg">Average of the two years</option></select></label>
+    <label>Order this much of it (%)<input id="sg_pct" inputmode="numeric" autocomplete="off"></label>
+    <label>Case packs<select id="sg_round">
+      <option value="none">Don't round</option>
+      <option value="near">Nearest full case</option>
+      <option value="up">Up to a full case</option></select></label>
+    <label class="wide chk"><input type="checkbox" id="sg_stock">Take off what is on hand and on order</label>
+  </div>
+  <p class="rule" id="sgRule" role="status"></p>
+  <div class="vact"><button class="btn primary" id="sgDone" type="button">Done</button></div>
+</dialog>
 <dialog class="vd" id="vendorDlg" aria-labelledby="vdTitle">
   <h2 id="vdTitle">Vendor</h2>
   <p>Remembered on this device for this vendor, saved with the split, and printed on the order.</p>

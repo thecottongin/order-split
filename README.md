@@ -35,19 +35,28 @@ are kept.
   Back up all splits) opens the share sheet; save the file to Files or iCloud Drive. The start screen says how many
   splits have changed since the last backup.
 
+## Retail price
+
+The Retail box on each item can be changed when a cost increase calls for a new retail. A changed price shows in
+yellow, replaces the report's price on the exports, and is listed under "Retail price changes" at the end of the order
+PDF and the Excel export so it can be updated in Counterpoint.
+
 ## Vendor details and buying rules
 
 **Vendor details & buying rules** (order details bar, or the More menu) holds the vendor's address, phone, fax, e-mail
 and rep, plus a case pack and an order minimum. They are remembered on the device for that vendor, saved with the
 split, and printed on the order PDF, the Excel export and the paper worksheet.
 
-- **Case pack:** a line's Qty turns green with a tick when it is a full multiple of the pack, and red with the nearest
-  full totals when it is not. One item can have its own pack: use the Pack picker at the right end of its Order row.
+- **Case pack:** a line's Qty shows a green check when it is a full multiple of the pack and a red X when it is not. One item can have its own pack: use the Pack picker at the right end of its Order row.
 - **Order minimum:** the totals bar shows whether the order has reached it.
 - Exporting an order with off-pack lines or under the minimum asks first.
-- **Suggest quantities** (toolbar) shows a grey suggested number in each empty order box: the better of this year's and
-  last year's sales at that store, less what is on hand and on order. **Use** in the Qty box fills the line. Suggestions are not
-  rounded to the case pack.
+- With a case pack and **Suggest quantities** on, once all but one of Corolla, Nags Head, Lighthouse and Duck have a
+  number (type 0 for a store that gets none), the last empty box shows the two amounts that fill the case, such as
+  "2 or 8" for a pack of 6. Sanctuary is taken as none unless a number is typed there.
+- **Suggest quantities** (toolbar) shows a grey suggested number in each empty order box, and **Use** in the Qty box
+  fills the line. The link beside the checkbox sets the rule, which is kept on the device: which sales to go by (the
+  higher of this year and last year, last year, this year so far, or the average), what percent of it to order (80 for
+  a slow year), whether to take off stock on hand and on order, and whether to round a line to a full case.
 
 Before a trip, make sure the report PDFs are stored on the device (in Files, set iCloud Drive folders to Keep Downloaded).
 

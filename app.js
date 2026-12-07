@@ -1,6 +1,6 @@
 {
 "use strict";
-const VERSION = "1.4.0";
+const VERSION = "1.6.0";
 const STORES = ["C", "NH", "LH", "D", "SV"];
 const NAMES = { C: "Corolla", NH: "Nags Head", LH: "Lighthouse", D: "Duck", SV: "Sanctuary" };
 const SHIP_TO = [
@@ -57,7 +57,7 @@ const store = (() => {
 })();
 
 let S = null;                       // the open split
-let settings = { vendorNames: {}, shipTo: "", detailsOpen: true, vendors: {}, suggest: false, lastBackup: 0 };
+let settings = { vendorNames: {}, shipTo: "", detailsOpen: true, vendors: {}, suggest: false, lastBackup: 0, sg: null };
 const view = { q: "", sort: "report", hideInactive: true, onlyOrdered: false, list: [], shown: 0 };
 let order = new Map();              // line key -> report position
 let byKey = new Map();              // line key -> line
@@ -67,6 +67,10 @@ let logoData = null;
 const allLines = () => S.lines.concat(S.extra);
 const lineQty = key => { const q = S.qty[key]; return q ? STORES.reduce((a, c) => a + (q[c] || 0), 0) : 0; };
 const lineCost = l => (S.cost[l.key] ?? l.cost) || 0;
+const lineRetail = l => (l.extra ? l.retail : (S.retail[l.key] ?? l.retail)) || null;      // the buyer's new retail, else the report's
+const retailChanges = () => S.lines.filter(l => S.retail[l.key] !== undefined);
+// Report flags shown under the description. Negative on-hand is left out: the red number in the grid already says it.
+const flagText = l => String(l.notes || "").split(". ").filter(t => t && !/^Negative on-hand/.test(t)).join(". ");
 const tot = l => {
   if (tcache.has(l)) return tcache.get(l);
   const t = { oh: 0, ytd: 0, ly: 0 };
@@ -76,8 +80,61 @@ const tot = l => {
 const packOf = l => { const o = S.pack[l.key]; return o === undefined ? (S.rules.pack || 0) : o; };
 // Suggested quantity for one store: a full year's sales (the better of this year and last, so it still works in
 // January when this year's count has reset) less what is on hand and on order.
-const sugg = (l, c) => { const st = l.stores && l.stores[c]; return st ? Math.max(0, Math.max(st.ytd, st.ly) - Math.max(st.oh, 0) - (st.oo || 0)) : 0; };
-const suggTotal = l => STORES.reduce((a, c) => a + sugg(l, c), 0);
+// Each store's suggestion = a share (pct) of a sales figure (basis), less stock on hand and on order when "stock" is on.
+// With "round" set and a case pack on the line, the line total is then moved to a full case and shared between the stores.
+const SG_DEFAULT = { basis: "max", pct: 100, stock: true, round: "none" };
+const SG_BASIS = { max: "the higher of this year's and last year's sales", ytd: "this year's sales so far", ly: "last year's sales", avg: "the average of this year's and last year's sales" };
+const SG_SHORT = { max: "best year", ytd: "this year", ly: "last year", avg: "2-year average" };
+function cleanSg(v) {
+  const o = Object.assign({}, SG_DEFAULT), p = Math.round(Number(v && v.pct));
+  if (v && SG_BASIS[v.basis]) o.basis = v.basis;
+  if (p >= 1 && p <= 500) o.pct = p;
+  if (v && typeof v.stock === "boolean") o.stock = v.stock;
+  if (v && (v.round === "near" || v.round === "up")) o.round = v.round;
+  return o;
+}
+const sgNow = () => settings.sg || (settings.sg = cleanSg(null));
+function suggRaw(l, c) {
+  const st = l.stores && l.stores[c]; if (!st) return 0;
+  const g = sgNow(), y = st.ytd || 0, ly = st.ly || 0;
+  const base = g.basis === "ytd" ? y : g.basis === "ly" ? ly : g.basis === "avg" ? (y + ly) / 2 : Math.max(y, ly);
+  return Math.max(0, Math.round(base * g.pct / 100) - (g.stock ? Math.max(st.oh, 0) + (st.oo || 0) : 0));
+}
+function suggLine(l) {
+  const out = {}; let T = 0;
+  for (const c of STORES) { out[c] = suggRaw(l, c); T += out[c]; }
+  const p = packOf(l), mode = sgNow().round;
+  if (mode === "none" || p < 2 || !T) return out;
+  const target = mode === "up" ? Math.ceil(T / p) * p : Math.round(T / p) * p;
+  if (target === T) return out;
+  if (!target) { for (const c of STORES) out[c] = 0; return out; }               // under half a case: suggest nothing
+  // share the full-case total between the stores in proportion to what each needs; odd units go to the largest shares
+  const parts = STORES.filter(c => out[c] > 0).map(c => { const x = out[c] * target / T; return { c, n: Math.floor(x), f: x - Math.floor(x), need: out[c] }; });
+  let left = target - parts.reduce((a, x) => a + x.n, 0);
+  parts.sort((a, b) => b.f - a.f || b.need - a.need);
+  for (let i = 0; left > 0; i = (i + 1) % parts.length, left--) parts[i].n++;
+  for (const x of parts) out[x.c] = x.n;
+  return out;
+}
+const sugg = (l, c) => suggLine(l)[c] || 0;
+// Case pack + suggestions on: once all but one of C, NH, LH and D hold a number (a typed 0 counts), the last empty box
+// shows what completes the case, e.g. "2 or 8" for a pack of 6 when the others add up to 10. Sanctuary rarely gets
+// stock, so it is taken as none unless a number is typed there.
+const PACK_STORES = ["C", "NH", "LH", "D"];
+function packHint(l) {
+  const p = packOf(l), q = S.qty[l.key];
+  if (!settings.suggest || p < 2 || !q) return null;
+  const open = PACK_STORES.filter(c => q[c] === undefined);
+  if (open.length !== 1) return null;
+  const sum = lineQty(l.key), need = sum ? (p - sum % p) % p : p;
+  return { store: open[0], text: `${need} or ${need + p}`, pack: p };
+}
+const hintFor = (l, c, ph) => (ph && ph.store === c ? ph.text : settings.suggest ? String(sugg(l, c) || "") : "");
+function setHints(tb, l) {
+  const ph = packHint(l);
+  tb.querySelectorAll("input.q").forEach(i => { const on = !!ph && ph.store === i.dataset.s;
+    i.placeholder = hintFor(l, i.dataset.s, ph); i.classList.toggle("ph2", on); i.title = on ? `Either number fills the case pack of ${ph.pack}` : ""; });
+}
 const profile = vno => settings.vendors[vno] || (settings.vendors[vno] = { packs: {} });
 const reportYear = () => +((S.printed || "").split(" ")[0].split("/")[2] || new Date().getFullYear());
 
@@ -115,19 +172,20 @@ function cleanDraft(d) {
   const extra = (Array.isArray(d.extra) ? d.extra : []).map(l => cleanLine(l, true)).filter(Boolean);
   const keys = new Set(lines.concat(extra).map(l => l.key));
   const each = o => (o && typeof o === "object") ? Object.entries(o).filter(([k]) => keys.has(k)) : [];
-  const qty = {}, cost = {}, notes = {};
+  const qty = {}, cost = {}, notes = {}, retail = {};
   for (const [k, v] of each(d.qty)) {
     if (!v || typeof v !== "object") continue;
-    const q = {}; for (const c of STORES) { const n = Math.floor(Number(v[c])); if (n > 0 && n < 1e6) q[c] = n; }
+    const q = {}; for (const c of STORES) { if (typeof v[c] !== "number" && typeof v[c] !== "string") continue; const n = Math.floor(Number(v[c])); if (v[c] !== "" && n >= 0 && n < 1e6) q[c] = n; }
     if (Object.keys(q).length) qty[k] = q;
   }
   for (const [k, v] of each(d.cost)) { const n = numOrNull(v); if (n !== null && n >= 0) cost[k] = n; }
+  for (const [k, v] of each(d.retail)) { const n = numOrNull(v); if (n !== null && n > 0 && n < 1e6) retail[k] = n; }
   for (const [k, v] of each(d.notes)) { if (typeof v === "string" && v.trim()) notes[k] = v.slice(0, 500); }
   const pack = {}; for (const [k, v] of each(d.pack)) pack[k] = cleanPackN(v);
   const h = (d.header && typeof d.header === "object") ? d.header : {};
   const vendorNo = str(d.vendorNo, 40), printed = str(d.printed, 40);
   return { key: `${vendorNo}|${printed}`, vendorNo, printed, fileName: str(d.fileName, 200), vendorName: str(d.vendorName, 120) || `Vendor ${vendorNo}`,
-    lines, extra, qty, cost, notes, pack, vendor: cleanVendor(d.vendor), rules: cleanRules(d.rules),
+    lines, extra, qty, cost, retail, notes, pack, vendor: cleanVendor(d.vendor), rules: cleanRules(d.rules),
     header: { po: str(h.po, 60), by: str(h.by, 60), orderDate: isoOrNull(h.orderDate) || "", shipDate: isoOrNull(h.shipDate) || "", cancelDate: isoOrNull(h.cancelDate) || "",
       shipTo: SHIP_TO.some(x => x[0] === h.shipTo) ? h.shipTo : "", note: str(h.note, 500) },
     warnings: (Array.isArray(d.warnings) ? d.warnings : []).slice(0, 4).map(w => str(w, 400)),
@@ -203,7 +261,7 @@ async function openPdf(file) {
     toast(`Picked up your saved split from ${clock(existing.savedAt)}.`);
   } else {
     S = {
-      key, vendorNo: rep.vendorNo, printed: rep.printed, fileName: file.name, lines, extra: [], qty: {}, cost: {}, notes: {}, pack: {}, warnings,
+      key, vendorNo: rep.vendorNo, printed: rep.printed, fileName: file.name, lines, extra: [], qty: {}, cost: {}, retail: {}, notes: {}, pack: {}, warnings,
       vendor: cleanVendor(settings.vendors[rep.vendorNo]), rules: cleanRules(settings.vendors[rep.vendorNo]),
       vendorName: settings.vendorNames[rep.vendorNo] || guessName(file.name, rep.vendorNo),
       header: { po: "", by: "", orderDate: today(), shipDate: "", cancelDate: "", shipTo: settings.shipTo || "", note: "" },
@@ -364,7 +422,7 @@ $("backupMenu").addEventListener("click", backupAll);
 
 /* ---------- sheet ---------- */
 function openSheet() {
-  S.notes = S.notes || {}; S.warnings = S.warnings || []; S.pack = S.pack || {};
+  S.notes = S.notes || {}; S.warnings = S.warnings || []; S.pack = S.pack || {}; S.retail = S.retail || {};
   const prof = settings.vendors[S.vendorNo];
   if (!S.vendor || (prof && VFIELDS.every(k => !S.vendor[k]))) S.vendor = cleanVendor(prof);
   if (!S.rules || (prof && !S.rules.pack && !S.rules.min)) S.rules = cleanRules(prof);
@@ -405,7 +463,9 @@ function itemHTML(l) {
   if (x) h += `<td class="it"><input data-f="item" value="${esc(l.item)}" placeholder="Item #" aria-label="Item number"></td>
     <td class="ds"><input data-f="desc" value="${esc(l.desc)}" placeholder="Description" aria-label="Description"></td>
     <td class="r"><input data-f="retail" inputmode="decimal" value="${esc(l.retail ?? "")}" aria-label="Retail"></td>`;
-  else h += `<td class="it">${esc(l.item)}</td><td class="ds${l.nLines > 1 ? " rep" : ""}" title="${esc(l.desc)}">${esc(l.desc)}</td><td class="r">${money(l.retail)}</td>`;
+  else { const r = lineRetail(l), chg = S.retail[l.key] !== undefined;
+    h += `<td class="it">${esc(l.item)}</td><td class="ds${l.nLines > 1 ? " rep" : ""}" title="${esc(l.desc)}">${esc(l.desc)}</td>
+    <td class="r rtl"><input class="retail${chg ? " chg" : ""}" inputmode="decimal" value="${r ? esc(Number(r).toFixed(2)) : ""}" title="${chg ? esc("Report retail " + money(l.retail)) : ""}" aria-label="Retail, ${esc(l.desc)}"></td>`; }
   h += `<td class="cst"><input class="cost" inputmode="decimal" value="${cost === null || cost === undefined ? "" : esc(Number(cost).toFixed(2))}" aria-label="Cost, ${esc(l.desc)}"></td>`;
   for (const c of STORES) { const s = l.stores && l.stores[c]; h += num(s && s.oh, "oh bs") + num(s && s.ytd, "ytd") + num(s && s.ly, "ly"); }
   if (x) h += `<td class="num bs"></td><td class="num"></td><td class="num"></td>`;
@@ -414,7 +474,7 @@ function itemHTML(l) {
   // last-sold row: vendor item and report flags sit under the description
   h += `<tr class="d"><td></td>`;
   h += x ? `<td class="nt"><input data-f="vendor" value="${esc(l.vendor)}" placeholder="Vendor item" aria-label="Vendor item"> <button class="linkbtn" data-rm="1" style="font-size:12px;padding:0">Remove</button></td>`
-         : `<td class="nt" title="${esc("Vendor item " + l.vendor + (l.notes ? ". " + l.notes : ""))}"><span class="vn">${esc(l.vendor)}</span>${l.notes ? ` · <span class="sys">${esc(l.notes)}</span>` : ""}</td>`;
+         : (f => `<td class="nt" title="${esc("Vendor item " + l.vendor + (f ? ". " + f : ""))}"><span class="vn">${esc(l.vendor)}</span>${f ? ` · <span class="sys">${esc(f)}</span>` : ""}</td>`)(flagText(l));
   h += `<td></td><td class="lab">Last sold</td>`;
   for (const c of STORES) {
     const s = l.stores && l.stores[c]; const d = s && s.last;
@@ -424,30 +484,30 @@ function itemHTML(l) {
   // order row: the buyer's note fills the space under the item, then one box per store
   const note = (S.notes && S.notes[l.key]) || "";
   h += `<tr class="o"><td colspan="3" class="nb"><input class="note${note ? " has" : ""}" value="${esc(note)}" placeholder="Add a note" autocomplete="off" aria-label="Note, ${esc(l.desc)}"></td><td class="lab">Order</td>`;
-  const q = S.qty[l.key] || {};
+  const q = S.qty[l.key] || {}, ph = packHint(l);
   for (const c of STORES) {
-    const v = int0(q[c]) || "", hint = settings.suggest ? (sugg(l, c) || "") : "";
-    h += `<td colspan="3" class="in bs"><input class="q${v ? " has" : ""}" data-s="${c}" inputmode="numeric" pattern="[0-9]*" value="${v}" placeholder="${hint}" aria-label="${NAMES[c]} quantity, ${esc(l.desc)}"></td>`;
+    const v = q[c] === undefined ? "" : int0(q[c]), on = !!ph && ph.store === c;          // a typed 0 stays visible: it means none for this store
+    h += `<td colspan="3" class="in bs"><input class="q${v ? " has" : ""}${on ? " ph2" : ""}" data-s="${c}" inputmode="numeric" pattern="[0-9]*" value="${v}" placeholder="${esc(hintFor(l, c, ph))}"${on ? ` title="Either number fills the case pack of ${ph.pack}"` : ""} aria-label="${NAMES[c]} quantity, ${esc(l.desc)}"></td>`;
   }
   const qc = qtyCell(l);
-  return h + `<td colspan="3" class="qt bs ${qc.cls}"${qc.label ? ` aria-label="${esc(qc.label)}"` : ""}>${qc.html}</td><td class="pk">${packSelect(l)}</td></tr></tbody>`;
+  return h + `<td colspan="3" class="qt bs ${qc.cls}"${qc.label ? ` aria-label="${esc(qc.label)}" title="${esc(qc.label)}"` : ""}>${qc.html}</td><td class="pk">${packSelect(l)}</td></tr></tbody>`;
 }
 // The Qty cell: plain total; green with a tick when it is a full multiple of the case pack; red with the nearest
 // full-pack totals when it is not; or, with suggestions on and nothing typed, a one-tap "Use" button.
 function qtyCell(l) {
   const lq = lineQty(l.key), p = packOf(l);
   if (lq > 0) {
-    if (p > 1 && lq % p === 0) return { cls: "ok", html: `${lq} <span aria-hidden="true">✓</span>`, label: `Line total ${lq}, a full multiple of ${p}` };
-    if (p > 1) { const lo = Math.floor(lq / p) * p, near = lo ? `${lo} or ${lo + p}` : `needs ${p}`;
-      return { cls: "bad", html: `${lq}<small>${near}</small>`, label: `Line total ${lq} is not a multiple of ${p}: ${near}` }; }
+    if (p > 1 && lq % p === 0) return { cls: "", html: `${lq} <span class="mk ok" aria-hidden="true">✓</span>`, label: `Line total ${lq}, a full multiple of the case pack of ${p}` };
+    if (p > 1) { const lo = Math.floor(lq / p) * p, near = lo ? `${lo} or ${lo + p}` : String(p);
+      return { cls: "", html: `${lq} <span class="mk bad" aria-hidden="true">✕</span>`, label: `Line total ${lq} is not a full case of ${p}. Nearest full totals: ${near}` }; }
     return { cls: "", html: String(lq), label: "" };
   }
-  const st = settings.suggest ? suggTotal(l) : 0;
+  const q = S.qty[l.key] || {}, st = settings.suggest ? STORES.reduce((a, c) => a + (q[c] === undefined ? sugg(l, c) : 0), 0) : 0;   // a typed 0 is left alone
   return { cls: "", html: st > 0 ? `<button class="use" type="button" data-use="1">Use ${st}</button>` : "", label: "" };
 }
 function setQty(tb, l) {
   const td = tb.querySelector("td.qt"), qc = qtyCell(l);
-  td.className = "qt bs " + qc.cls; td.innerHTML = qc.html;
+  td.className = "qt bs " + qc.cls; td.innerHTML = qc.html; td.title = qc.label;
   if (qc.label) td.setAttribute("aria-label", qc.label); else td.removeAttribute("aria-label");
 }
 function packSelect(l) {
@@ -544,15 +604,21 @@ tbl.addEventListener("input", e => {
     if (clean !== inp.value) inp.value = clean;
     const n = parseInt(clean, 10) || 0;
     const q = S.qty[key] || (S.qty[key] = {});
-    if (n > 0) q[inp.dataset.s] = n; else delete q[inp.dataset.s];
+    if (clean === "") delete q[inp.dataset.s]; else q[inp.dataset.s] = n;       // an empty box is undecided; a typed 0 is "none"
     if (!Object.keys(q).length) delete S.qty[key];
     inp.classList.toggle("has", n > 0);
-    const ln = byKey.get(key); if (ln) setQty(tb, ln);
+    const ln = byKey.get(key); if (ln) { setQty(tb, ln); setHints(tb, ln); }
     updateTotals(); dirty();
   } else if (inp.classList.contains("note")) {
     const v = inp.value;
     if (v.trim()) S.notes[key] = v; else delete S.notes[key];
     inp.classList.toggle("has", !!v.trim());
+    dirty();
+  } else if (inp.classList.contains("retail")) {
+    const l = byKey.get(key); if (!l) return;
+    const v = parseFloat(inp.value.replace(/[^0-9.]/g, ""));
+    if (isFinite(v) && v > 0 && v < 1e6 && Math.abs(v - (l.retail || 0)) > 0.004) S.retail[key] = Math.round(v * 100) / 100; else delete S.retail[key];
+    const chg = S.retail[key] !== undefined; inp.classList.toggle("chg", chg); inp.title = chg ? "Report retail " + money(l.retail) : "";
     dirty();
   } else if (inp.classList.contains("cost")) {
     const v = parseFloat(inp.value.replace(/[^0-9.]/g, ""));
@@ -565,6 +631,11 @@ tbl.addEventListener("input", e => {
   }
 });
 tbl.addEventListener("focusin", e => { if (e.target.classList.contains("q")) setTimeout(() => e.target.select(), 0); });
+tbl.addEventListener("change", e => {                // leaving the retail box: show the price in full, or the report's price if it was cleared
+  const inp = e.target; if (!inp.classList.contains("retail")) return;
+  const tb = inp.closest("tbody.item"), l = tb && byKey.get(tb.dataset.key); if (!l) return;
+  const r = lineRetail(l); inp.value = r ? Number(r).toFixed(2) : "";
+});
 tbl.addEventListener("keydown", e => {
   if (e.key !== "Enter" || !e.target.classList.contains("q")) return;
   e.preventDefault();
@@ -577,7 +648,7 @@ tbl.addEventListener("change", e => {
   const sel = e.target; if (!sel.classList.contains("pack")) return;
   const tb = sel.closest("tbody.item"), key = tb.dataset.key, l = byKey.get(key); if (!l) return;
   if (sel.value === "") delete S.pack[key]; else S.pack[key] = cleanPackN(sel.value);
-  sel.classList.toggle("set", sel.value !== "");
+  sel.classList.toggle("set", sel.value !== ""); setHints(tb, l);
   if (/^[A-Za-z0-9.\-]{1,40}$/.test(l.item)) { const pr = profile(S.vendorNo); pr.packs = pr.packs || {}; if (sel.value === "") delete pr.packs[l.item]; else pr.packs[l.item] = cleanPackN(sel.value); saveSettings(); }
   setQty(tb, l); updateTotals(); dirty();
 });
@@ -586,13 +657,13 @@ tbl.addEventListener("click", e => {
   if (e.target.dataset.use) {
     const tb = e.target.closest("tbody.item"), key = tb.dataset.key, l = byKey.get(key); if (!l) return;
     const q = S.qty[key] || (S.qty[key] = {});
-    for (const c of STORES) { const n = sugg(l, c); if (n > 0 && !q[c]) q[c] = n; }
+    for (const c of STORES) { const n = sugg(l, c); if (n > 0 && q[c] === undefined) q[c] = n; }
     if (!Object.keys(q).length) delete S.qty[key];
     tb.outerHTML = itemHTML(l); updateTotals(); dirty(); return;
   }
   if (e.target.dataset.rm) {
     const key = e.target.closest("tbody").dataset.key;
-    S.extra = S.extra.filter(x => x.key !== key); delete S.qty[key]; delete S.cost[key]; delete S.notes[key];
+    S.extra = S.extra.filter(x => x.key !== key); delete S.qty[key]; delete S.cost[key]; delete S.notes[key]; delete S.retail[key];
     render(); updateTotals(); dirty(); return;
   }
   if (nt && !e.target.closest("button")) nt.classList.toggle("open");
@@ -617,6 +688,33 @@ $("sort").addEventListener("change", e => { view.sort = e.target.value; render()
 $("hideInactive").addEventListener("change", e => { view.hideInactive = e.target.checked; render(); });
 $("onlyOrdered").addEventListener("change", e => { view.onlyOrdered = e.target.checked; render(); });
 $("suggest").addEventListener("change", e => { settings.suggest = e.target.checked; saveSettings(); render(); });
+const sgd = $("sgDlg"); let sgTouched = false;
+function sgSummary() {
+  const g = sgNow();
+  $("sgBtn").textContent = `${g.pct}% of ${SG_SHORT[g.basis]}` + (g.stock ? "" : ", stock ignored") + (g.round === "near" ? ", nearest case" : g.round === "up" ? ", up to a case" : "");
+  $("sgRule").textContent = `Each store's suggestion is ${g.pct}% of ${SG_BASIS[g.basis]}`
+    + (g.stock ? ", less what is on hand and on order." : ". Stock on hand and on order is ignored.")
+    + (g.round === "none" ? "" : ` On items with a case pack, the line is then rounded ${g.round === "up" ? "up to a full case" : "to the nearest full case (under half a case suggests nothing)"} and shared between the stores.`);
+}
+function openSg() {
+  const g = sgNow(); sgTouched = false;
+  $("sg_basis").value = g.basis; $("sg_pct").value = g.pct; $("sg_stock").checked = g.stock; $("sg_round").value = g.round;
+  sgSummary(); if (sgd.showModal) sgd.showModal(); else sgd.setAttribute("open", "");
+}
+function sgClosed() {
+  if (!$("sg_pct").value.trim()) $("sg_pct").value = sgNow().pct;
+  if (sgTouched && !settings.suggest) { settings.suggest = true; $("suggest").checked = true; }     // changing the rule means they want to see it
+  saveSettings(); sgSummary(); if (S) render();
+}
+sgd.addEventListener("input", () => {
+  const typed = $("sg_pct").value.replace(/\D/g, "");
+  settings.sg = cleanSg({ basis: $("sg_basis").value, pct: typed === "" ? sgNow().pct : typed, stock: $("sg_stock").checked, round: $("sg_round").value });
+  sgTouched = true; sgSummary();
+});
+sgd.addEventListener("change", () => sgd.dispatchEvent(new Event("input")));
+sgd.addEventListener("close", sgClosed);
+$("sgDone").addEventListener("click", () => { if (sgd.close) sgd.close(); else { sgd.removeAttribute("open"); sgClosed(); } });
+$("sgBtn").addEventListener("click", openSg);
 
 /* vendor details and buying rules: kept with the split and remembered on this device for the vendor */
 const vd = $("vendorDlg"); let vdTimer = null;
@@ -749,7 +847,8 @@ $("exportPdf").addEventListener("click", () => {
   const head = [["Item #", "Vendor Item", "Description", "Retail", "$Cost", "C", "NH", "LH", "D", "SV", "Qty", "$ Total"]];
   const body = [];
   ls.forEach(l => { const q = S.qty[l.key] || {}, lq = lineQty(l.key), c = lineCost(l);
-    body.push([pdfSafe(l.item), pdfSafe(l.vendor), pdfSafe(descFor(l)), l.retail ? money(l.retail) : "", money(c), ...STORES.map(s => q[s] || ""), lq, money(lq * c)]);
+    const r = lineRetail(l);
+    body.push([pdfSafe(l.item), pdfSafe(l.vendor), pdfSafe(descFor(l)), r ? money(r) + (S.retail[l.key] !== undefined ? " *" : "") : "", money(c), ...STORES.map(s => q[s] || ""), lq, money(lq * c)]);
     const nt = pdfSafe(S.notes[l.key]);
     if (nt) body.push([{ content: `Note: ${nt}`, colSpan: 12, styles: { fontStyle: "italic", fontSize: 8.5, textColor: [122, 75, 0], fillColor: [255, 248, 230], halign: "left" } }]);
   });
@@ -776,6 +875,20 @@ $("exportPdf").addEventListener("click", () => {
       theme: "grid", styles: { font: "helvetica", fontSize: 8.5, cellPadding: 3.5, lineColor: [215, 216, 219], lineWidth: 0.5, textColor: [23, 24, 27] },
       headStyles: { fillColor: [90, 92, 98], textColor: 255, fontStyle: "bold" },
       columnStyles: { 0: { cellWidth: 48 }, 1: { cellWidth: 78 }, 2: { cellWidth: 210 } }, margin: { left: 36, right: 36, bottom: 46 },
+    });
+  }
+  const rc = retailChanges();
+  if (rc.length) {
+    let y3 = doc.lastAutoTable.finalY + 24;
+    if (y3 > Hh - 100) { doc.addPage(); y3 = 50; }
+    doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.setTextColor(23, 24, 27); doc.text("* Retail price changes", 36, y3);
+    doc.autoTable({
+      startY: y3 + 6, head: [["Item #", "Vendor Item", "Description", "Report retail", "New retail"]],
+      body: rc.map(l => [pdfSafe(l.item), pdfSafe(l.vendor), pdfSafe(descFor(l)), l.retail ? money(l.retail) : "", money(S.retail[l.key])]),
+      theme: "grid", styles: { font: "helvetica", fontSize: 8.5, cellPadding: 3.5, lineColor: [215, 216, 219], lineWidth: 0.5, textColor: [23, 24, 27] },
+      headStyles: { fillColor: [90, 92, 98], textColor: 255, fontStyle: "bold" }, tableWidth: 496,
+      columnStyles: { 0: { cellWidth: 48 }, 1: { cellWidth: 78 }, 2: { cellWidth: 210 }, 3: { cellWidth: 80, halign: "right" }, 4: { cellWidth: 80, halign: "right", fontStyle: "bold" } },
+      margin: { left: 36, right: 36, bottom: 46 },
     });
   }
   const n = doc.internal.getNumberOfPages();
@@ -863,11 +976,11 @@ function buildWorksheet() {
     const x = !!l.extra, t = x ? null : tot(l), cost = lineCost(l);
     const r1 = [{ content: pdfSafe(l.item), styles: Object.assign({ fontStyle: "bold", halign: "left" }, S1) },
       { content: pdfSafe(l.desc) + (l.nLines > 1 ? ` (${l.line} of ${l.nLines})` : "") + (x ? " (new)" : ""), styles: Object.assign({ fontStyle: "bold", halign: "left" }, S1) },
-      { content: l.retail ? money(l.retail) : "", styles: Object.assign({ halign: "right" }, S1) },
+      { content: lineRetail(l) ? money(lineRetail(l)) : "", styles: Object.assign({ halign: "right" }, S1) },
       { content: cost ? money(cost) : "", styles: Object.assign({ halign: "right" }, S1) }]
       .concat(...STORES.map(c => stockCells(l.stores && l.stores[c])), stockCells(t), [{ content: fmtDate(l.firstSale), styles: Object.assign({ halign: "right", fontSize: 7.5 }, S1) }]);
     const r2 = [{ content: "", styles: S2 },
-      { content: pdfSafe(l.vendor + (l.notes ? "  ·  " + l.notes : "")), styles: Object.assign({}, S2, { halign: "left", fontSize: 6.5, textColor: GREY }) },
+      { content: pdfSafe(l.vendor + (flagText(l) ? "  ·  " + flagText(l) : "")), styles: Object.assign({}, S2, { halign: "left", fontSize: 6.5, textColor: GREY }) },
       { content: "", styles: S2 }, { content: "Last sold", styles: Object.assign({}, S2, { halign: "right", fontSize: 6.5, textColor: GREY }) }]
       .concat(STORES.map(c => { const d = l.stores && l.stores[c] && l.stores[c].last;
         return { content: fmtDate(d), colSpan: 3, styles: Object.assign({}, S2, d && +d.slice(0, 4) < yr ? { textColor: GREY } : {}) }; }),
@@ -960,7 +1073,7 @@ $("exportXlsx").addEventListener("click", () => {
     ["Item #", "Vendor Item", "Description", "Retail", "$Cost", "C", "NH", "LH", "D", "SV", "Qty", "$ Total", "Note"],
   ];
   const first = rows.length + 1;
-  ls.forEach(l => { const q = S.qty[l.key] || {}; rows.push([l.item, l.vendor, descFor(l), l.retail || null, lineCost(l), ...STORES.map(s => q[s] || null), null, null, (S.notes[l.key] || "").trim() || null]); });
+  ls.forEach(l => { const q = S.qty[l.key] || {}; rows.push([l.item, l.vendor, descFor(l), lineRetail(l), lineCost(l), ...STORES.map(s => q[s] || null), null, null, (S.notes[l.key] || "").trim() || null]); });
   const last = rows.length;
   rows.push(["", "", "Total", null, null, null, null, null, null, null, null, null]);
   rows.push([]); rows.push([SPECIAL]);
@@ -969,8 +1082,14 @@ $("exportXlsx").addEventListener("click", () => {
     rows.push([]); rows.push(["Notes on items not ordered"]); rows.push(["Item #", "Vendor Item", "Description", "Note"]);
     other.forEach(l => rows.push([l.item, l.vendor, descFor(l), S.notes[l.key].trim()]));
   }
+  const rc = retailChanges(); let rcFirst = 0;
+  if (rc.length) {
+    rows.push([]); rows.push(["Retail price changes"]); rows.push(["Item #", "Vendor Item", "Description", "Report retail", "New retail"]);
+    rcFirst = rows.length + 1; rc.forEach(l => rows.push([l.item, l.vendor, descFor(l), l.retail || null, S.retail[l.key]]));
+  }
   const ws = XLSX.utils.aoa_to_sheet(rows);
   const cur = "$#,##0.00";
+  for (let r = rcFirst; rcFirst && r < rcFirst + rc.length; r++) { if (ws[`D${r}`]) ws[`D${r}`].z = cur; if (ws[`E${r}`]) ws[`E${r}`].z = cur; }
   for (let r = first; r <= last; r++) {
     const l = ls[r - first], lq = lineQty(l.key);
     ws[`K${r}`] = { t: "n", v: lq, f: `SUM(F${r}:J${r})` };
@@ -998,6 +1117,7 @@ $("saveDraftFile").addEventListener("click", () => {
   try { const s = await store.kvGet("settings"); if (s) settings = Object.assign(settings, s); } catch (e) { /* defaults */ }
   applyTextSize();
   settings.vendors = (settings.vendors && typeof settings.vendors === "object") ? settings.vendors : {};
+  settings.sg = cleanSg(settings.sg); sgSummary();
   $("wrongBrowser").hidden = !(isMacSafari && !settings.safariOk);
   await autoInit();
   listDrafts();
