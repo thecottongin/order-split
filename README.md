@@ -29,6 +29,16 @@ Export PDF and Excel save there, and exporting the same order again on the same 
 from an earlier day is kept and the new one is named "… revised <date>". On an iPad the share sheet is used as before;
 saving to the same place in Files offers Replace.
 
+### An order for a new vendor
+
+On the start screen, **Vendor not in Counterpoint yet? Start a new vendor order** opens an order with no inventory
+report. Type the vendor's name; the vendor number shows as **NEW** until Counterpoint assigns one. The order starts with
+10 blank lines for new items (item number **NEW**, description, vendor item, retail, cost, a quantity per store), and
+**Add another item** adds more. There is no report behind the order, so the grid has no on-hand, sales or first-sold
+columns: each item is one row of boxes with its note underneath. Lines left blank are not exported. Vendor details typed for a new vendor are kept with
+that order only. Export warns when an ordered new item has no description or cost, and when a new vendor has no address,
+phone or e-mail filled in, because whoever sets the vendor up in Counterpoint needs them.
+
 ### A folder for each show
 
 With an order files folder in use, **Export PDF** and **Excel** ask where to save: the main folder, or a show's folder

@@ -1,6 +1,6 @@
 {
 "use strict";
-const VERSION = "1.12.0";
+const VERSION = "1.13.0";
 const STORES = ["C", "NH", "LH", "D", "SV"];
 const NAMES = { C: "Corolla", NH: "Nags Head", LH: "Lighthouse", D: "Duck", SV: "Sanctuary" };
 const SHIP_TO = [
@@ -185,8 +185,9 @@ function cleanDraft(d) {
   for (const [k, v] of each(d.notes)) { if (typeof v === "string" && v.trim()) notes[k] = v.slice(0, 500); }
   const pack = {}; for (const [k, v] of each(d.pack)) pack[k] = cleanPackN(v);
   const h = (d.header && typeof d.header === "object") ? d.header : {};
-  const vendorNo = str(d.vendorNo, 40), printed = str(d.printed, 40);
-  return { key: `${vendorNo}|${printed}`, vendorNo, printed, fileName: str(d.fileName, 200), vendorName: str(d.vendorName, 120) || `Vendor ${vendorNo}`,
+  const newVendor = d.newVendor === true;       // an order for a vendor that is not in Counterpoint yet: no report lines, vendor number NEW, its own id in "printed"
+  const vendorNo = newVendor ? "NEW" : str(d.vendorNo, 40), printed = str(d.printed, 40);
+  return { key: `${vendorNo}|${printed}`, vendorNo, printed, newVendor, fileName: str(d.fileName, 200), vendorName: str(d.vendorName, 120) || (newVendor ? "New vendor" : `Vendor ${vendorNo}`),
     lines, extra, qty, cost, retail, notes, pack, vendor: cleanVendor(d.vendor), rules: cleanRules(d.rules),
     header: { po: str(h.po, 60), by: str(h.by, 60), orderDate: isoOrNull(h.orderDate) || "", shipDate: isoOrNull(h.shipDate) || "", cancelDate: isoOrNull(h.cancelDate) || "",
       shipTo: SHIP_TO.some(x => x[0] === h.shipTo) ? h.shipTo : "", note: str(h.note, 500),
@@ -217,7 +218,7 @@ async function listDrafts() {
   if (!ds.length) { $("draftList").innerHTML = `<div class="empty">No saved splits yet.</div>`; return; }
   $("draftList").innerHTML = `<table class="drafts"><thead><tr><th>Vendor</th><th>Report</th><th>PO#</th><th class="n">Units</th><th class="n">Cost</th><th>Saved</th><th></th></tr></thead><tbody>${
     ds.map(d => `<tr><td><strong>${esc(d.vendorName)}</strong> <span style="color:var(--muted)">#${esc(d.vendorNo)}</span></td>
-      <td class="when">${esc((d.printed || "").split(" ")[0])}</td><td class="po">${esc(d.header && d.header.po)}</td>
+      <td class="when">${d.newVendor === true ? "New vendor" : esc((d.printed || "").split(" ")[0])}</td><td class="po">${esc(d.header && d.header.po)}</td>
       <td class="n">${Number(d.units) || 0}</td><td class="n">${money(d.dollars)}</td><td class="when">${d.savedAt ? esc(clock(d.savedAt)) : ""}</td>
       <td class="act"><button class="btn" data-open="${esc(d.key)}">Open</button><button class="linkbtn" data-del="${esc(d.key)}">Delete</button></td></tr>`).join("")
   }</tbody></table>`;
@@ -277,6 +278,38 @@ async function openPdf(file) {
   openSheet(); save();
 }
 
+/* An order for a vendor that is not in Counterpoint yet. There is no report to open, so it starts with blank lines for
+   new items. The vendor number stays NEW until Counterpoint assigns one. Vendor details are kept with the order only:
+   nothing is remembered under "NEW", which every new vendor would otherwise share. */
+const NEW_LINES = 10;
+const blankItem = tag => ({ key: `x${Date.now()}${tag}`, extra: true, item: "NEW", vendor: "", desc: "", retail: null, cost: null, stores: {}, nLines: 1, line: 1, notes: "", activity: "New item", firstSale: null });
+function startNewVendor(name) {
+  const id = "new-" + Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(3)), b => (b % 36).toString(36)).join("");
+  S = {
+    key: `NEW|${id}`, vendorNo: "NEW", printed: id, newVendor: true, fileName: "", lines: [], extra: Array.from({ length: NEW_LINES }, (_, i) => blankItem("n" + i)),
+    qty: {}, cost: {}, retail: {}, notes: {}, pack: {}, warnings: [], vendor: cleanVendor(null), rules: cleanRules(null), vendorName: name,
+    header: { po: "", by: "", orderDate: today(), shipDate: "", cancelDate: "", shipTo: settings.shipTo || "", note: "", show: null, showSet: false },
+    createdAt: Date.now(), savedAt: null,
+  };
+  openSheet(); save();
+  const first = $("tbl").querySelector('tbody.item input[data-f="desc"]'); if (first) first.focus();
+}
+const nvd = $("nvDlg");
+const closeNv = () => { if (nvd.close) nvd.close(); else nvd.removeAttribute("open"); };
+$("newVendor").addEventListener("click", () => { $("nv_name").value = ""; if (nvd.showModal) nvd.showModal(); else nvd.setAttribute("open", ""); $("nv_name").focus(); });
+$("nvCancel").addEventListener("click", closeNv);
+$("nv_name").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("nvStart").click(); } });
+$("nvStart").addEventListener("click", async () => {
+  const name = $("nv_name").value.replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!name) { $("nv_name").focus(); return; }
+  let same = null;
+  try { same = (await store.all()).filter(d => d.newVendor === true && String(d.vendorName || "").trim().toLowerCase() === name.toLowerCase()).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))[0]; } catch (e) { /* nothing saved */ }
+  if (same && confirm(`This device already has a new-vendor order for ${str(same.vendorName, 120)} (${Number(same.units) || 0} units, saved ${clock(same.savedAt)}). Open that one? Cancel starts a separate order.`)) {
+    const d = cleanDraft(same); if (d) { closeNv(); S = d; openSheet(); return; }
+  }
+  closeNv(); startNewVendor(name);
+});
+
 $("pdfInput").addEventListener("change", e => { openPdf(e.target.files[0]); e.target.value = ""; });
 const drop = $("drop");
 document.addEventListener("dragover", e => { if (!$("home").hidden) { e.preventDefault(); drop.classList.add("over"); } });
@@ -294,7 +327,7 @@ $("draftInput").addEventListener("change", async e => {
   if (raw && raw.app === "order-split" && raw.kind === "backup") { restoreBackup(raw); return; }
   if (raw && raw.app === "order-split") d = cleanDraft(raw);
   if (!d || !d.vendorNo) { toast("That file isn't an Order Split draft or backup."); return; }
-  if (!settings.vendors[d.vendorNo]) { settings.vendors[d.vendorNo] = Object.assign(cleanVendor(d.vendor), cleanRules(d.rules), { packs: {} }); saveSettings(); }
+  if (!d.newVendor && !settings.vendors[d.vendorNo]) { settings.vendors[d.vendorNo] = Object.assign(cleanVendor(d.vendor), cleanRules(d.rules), { packs: {} }); saveSettings(); }
   let mine = null; try { mine = await store.get(d.key); } catch (err) { /* nothing saved */ }
   if (mine && !confirm(`This device already has a ${str(mine.vendorName, 120)} split for this report (${Number(mine.units) || 0} units, saved ${clock(mine.savedAt)}). Opening the file replaces it. Continue?`)) return;
   S = d; openSheet(); save(); toast(`Opened ${d.vendorName} split.`);
@@ -442,14 +475,17 @@ $("backupMenu").addEventListener("click", backupAll);
 /* ---------- sheet ---------- */
 function openSheet() {
   S.notes = S.notes || {}; S.warnings = S.warnings || []; S.pack = S.pack || {}; S.retail = S.retail || {};
-  const prof = settings.vendors[S.vendorNo];
+  const prof = S.newVendor ? null : settings.vendors[S.vendorNo];
   if (!S.vendor || (prof && VFIELDS.every(k => !S.vendor[k]))) S.vendor = cleanVendor(prof);
   if (!S.rules || (prof && !S.rules.pack && !S.rules.min)) S.rules = cleanRules(prof);
   $("warn").hidden = !S.warnings.length; $("warnText").textContent = S.warnings.join(" ");
   order = new Map(S.lines.map((l, i) => [l.key, i]));
   $("home").hidden = true; $("sheet").hidden = false; $("whoHome").hidden = true; $("whoSheet").hidden = false; $("sheetActs").hidden = false; $("closeSheet").hidden = false;
   $("vendorName").value = S.vendorName;
-  $("reportSub").textContent = `#${S.vendorNo}  ·  Restocking List printed ${S.printed}  ·  ${S.lines.length} lines`;
+  $("reportSub").textContent = S.newVendor ? "#NEW  ·  New vendor, not in Counterpoint yet  ·  no inventory report"
+    : `#${S.vendorNo}  ·  Restocking List printed ${S.printed}  ·  ${S.lines.length} lines`;
+  $("sheet").classList.toggle("newv", !!S.newVendor);                 // report-only tools (search, sort, filters, suggestions) are hidden
+  $("addItem").textContent = S.newVendor ? "Add another item" : "Add an item not on the report";
   $("reportSub").title = $("reportSub").textContent;
   for (const k of ["po", "by", "orderDate", "shipDate", "cancelDate", "note", "shipTo"]) $("f_" + k).value = S.header[k] || "";
   $("saved").textContent = S.savedAt ? `Saved on this device · ${clock(S.savedAt)}` : "";
@@ -463,6 +499,14 @@ function closeSheet() {
 }
 
 function renderHead() {
+  if (S.newVendor) {                    // no report behind it: no on-hand, sales or first-sold columns, one order box per store
+    $("cols").innerHTML = `<col class="it"><col class="ds"><col class="vi"><col class="rt"><col class="ct">` + `<col class="sq">`.repeat(6) + `<col class="fs">`;
+    $("thead").innerHTML = `<tr class="g"><th scope="colgroup" colspan="5" style="text-align:left">New item</th>` +
+      STORES.map(c => `<th scope="col" class="bs">${c}<small>${NAMES[c]}</small></th>`).join("") + `<th scope="col" class="bs">Total</th><td></td></tr>` +
+      `<tr class="c"><th scope="col">Item #</th><th scope="col" style="text-align:left">Description</th><th scope="col" style="text-align:left">Vendor item</th><th scope="col">Retail</th><th scope="col">$Cost</th>` +
+      STORES.map(() => `<th scope="col" class="bs">Order</th>`).join("") + `<th scope="col" class="bs">Qty</th><th scope="col">Pack</th></tr>`;
+    return;
+  }
   let cols = `<col class="it"><col class="ds"><col class="rt"><col class="ct">`;
   for (let i = 0; i < 18; i++) cols += `<col class="st">`;
   $("cols").innerHTML = cols + `<col class="fs">`;
@@ -477,6 +521,7 @@ function renderHead() {
 const num = (v, cls) => v === undefined || v === null ? `<td class="num ${cls}"></td>` : `<td class="num ${cls}${v < 0 && cls.includes("oh") ? " neg" : ""}">${esc(v)}</td>`;
 
 function itemHTML(l) {
+  if (S.newVendor && l.extra) return newItemHTML(l);
   const k = esc(l.key), yr = reportYear(), x = !!l.extra;
   const cost = S.cost[l.key] ?? l.cost;
   let h = `<tbody class="item${x ? " extra" : ""}" data-key="${k}"><tr class="s">`;
@@ -504,13 +549,30 @@ function itemHTML(l) {
   // order row: the buyer's note fills the space under the item, then one box per store
   const note = (S.notes && S.notes[l.key]) || "";
   h += `<tr class="o"><td colspan="3" class="nb"><input class="note${note ? " has" : ""}" value="${esc(note)}" placeholder="Add a note" autocomplete="off" aria-label="Note, ${esc(l.desc)}"></td><td class="lab">Order</td>`;
-  const q = S.qty[l.key] || {}, ph = packHint(l);
+  return h + orderBoxes(l, ` colspan="3"`) + `</tr></tbody>`;
+}
+// One order box per store, then the line total and the case pack. span: how many grid columns each box covers.
+function orderBoxes(l, span) {
+  const q = S.qty[l.key] || {}, ph = packHint(l); let h = "";
   for (const c of STORES) {
     const v = q[c] === undefined ? "" : int0(q[c]), on = !!ph && ph.store === c;          // a typed 0 stays visible: it means none for this store
-    h += `<td colspan="3" class="in bs"><input class="q${v ? " has" : ""}${on ? " ph2" : ""}" data-s="${c}" inputmode="numeric" pattern="[0-9]*" value="${v}" placeholder="${esc(hintFor(l, c, ph))}"${on ? ` title="Either number fills the case pack of ${ph.pack}"` : ""} aria-label="${NAMES[c]} quantity, ${esc(l.desc)}"></td>`;
+    h += `<td${span} class="in bs"><input class="q${v ? " has" : ""}${on ? " ph2" : ""}" data-s="${c}" inputmode="numeric" pattern="[0-9]*" value="${v}" placeholder="${esc(hintFor(l, c, ph))}"${on ? ` title="Either number fills the case pack of ${ph.pack}"` : ""} aria-label="${NAMES[c]} quantity, ${esc(l.desc)}"></td>`;
   }
   const qc = qtyCell(l);
-  return h + `<td colspan="3" class="qt bs ${qc.cls}"${qc.label ? ` aria-label="${esc(qc.label)}" title="${esc(qc.label)}"` : ""}>${qc.html}</td><td class="pk">${packSelect(l)}</td></tr></tbody>`;
+  return h + `<td${span} class="qt bs ${qc.cls}"${qc.label ? ` aria-label="${esc(qc.label)}" title="${esc(qc.label)}"` : ""}>${qc.html}</td><td class="pk">${packSelect(l)}</td>`;
+}
+// A line on a new-vendor order: everything typed sits on one row in the order it is written (item, description, vendor
+// item, retail, cost, a box per store), with the note underneath. There is no stock or sales history to show.
+function newItemHTML(l) {
+  const cost = S.cost[l.key] ?? l.cost, note = (S.notes && S.notes[l.key]) || "";
+  return `<tbody class="item extra" data-key="${esc(l.key)}"><tr class="s">
+    <td class="it"><input data-f="item" value="${esc(l.item)}" placeholder="Item #" aria-label="Item number"></td>
+    <td class="ds"><input data-f="desc" value="${esc(l.desc)}" placeholder="Description" aria-label="Description"></td>
+    <td class="vi"><input data-f="vendor" value="${esc(l.vendor)}" placeholder="Vendor item" aria-label="Vendor item"></td>
+    <td class="r"><input data-f="retail" inputmode="decimal" value="${esc(l.retail ?? "")}" aria-label="Retail"></td>
+    <td class="cst"><input class="cost" inputmode="decimal" value="${cost === null || cost === undefined ? "" : esc(Number(cost).toFixed(2))}" aria-label="Cost, ${esc(l.desc)}"></td>` +
+    orderBoxes(l, "") + `</tr><tr class="o"><td colspan="10" class="nb"><input class="note${note ? " has" : ""}" value="${esc(note)}" placeholder="Add a note" autocomplete="off" aria-label="Note, ${esc(l.desc)}"></td>
+    <td colspan="2" class="rmc"><button class="linkbtn" data-rm="1" type="button">Remove</button></td></tr></tbody>`;
 }
 // The Qty cell: plain total; green with a tick when it is a full multiple of the case pack; red with the nearest
 // full-pack totals when it is not; or, with suggestions on and nothing typed, a one-tap "Use" button.
@@ -578,7 +640,8 @@ function showMore() {
   $("tbl").insertAdjacentHTML("beforeend", html);
   const more = view.shown < view.list.length;
   $("moreBtn").hidden = !more;
-  $("moreText").textContent = `Showing ${Math.min(view.shown, view.list.length)} of ${view.list.length} items` + (S.extra.length ? ` + ${S.extra.length} new` : "");
+  $("moreText").textContent = S.newVendor ? `${S.extra.length} item line${S.extra.length === 1 ? "" : "s"}. Lines left blank are not exported.`
+    : `Showing ${Math.min(view.shown, view.list.length)} of ${view.list.length} items` + (S.extra.length ? ` + ${S.extra.length} new` : "");
 }
 $("moreBtn").addEventListener("click", showMore);
 if ("IntersectionObserver" in window) {
@@ -611,6 +674,9 @@ function confirmIssues() {
   const { off, min, short } = orderIssues(), msg = [];
   if (off) msg.push(`${off} line${off === 1 ? " is" : "s are"} not a full multiple of the case pack.`);
   if (short) msg.push(`The order is ${money(short)} under the ${money(min)} minimum.`);
+  const bare = S.extra.filter(l => lineQty(l.key) > 0 && (!String(l.desc || "").trim() || !(lineCost(l) > 0))).length;
+  if (bare) msg.push(`${bare} new item${bare === 1 ? " is" : "s are"} missing a description or cost.`);
+  if (S.newVendor && !["address", "city", "phone", "email"].some(k => String((S.vendor || {})[k] || "").trim())) msg.push("This is a new vendor and no address, phone or e-mail is filled in under Vendor details.");
   return !msg.length || confirm(msg.join(" ") + " Export anyway?");
 }
 
@@ -677,7 +743,8 @@ tbl.addEventListener("keydown", e => {
   let to = null;
   if (side) { const boxes = [...tb.querySelectorAll("input.q")]; to = boxes[boxes.indexOf(t) + side] || null; }
   else {
-    const kind = isQ ? `input.q[data-s="${t.dataset.s}"]` : ["note", "retail", "cost"].map(c => t.classList.contains(c) && "input." + c).find(Boolean);
+    const kind = isQ ? `input.q[data-s="${t.dataset.s}"]` : ["note", "retail", "cost"].map(c => t.classList.contains(c) && "input." + c).find(Boolean) ||
+      (["item", "desc", "vendor", "retail"].includes(t.dataset.f) ? `input[data-f="${t.dataset.f}"]` : "");
     if (!kind) return;
     for (let n = itemBeside(tb, dir); n && !to; n = itemBeside(n, dir)) to = n.querySelector(kind);
   }
@@ -717,7 +784,7 @@ tbl.addEventListener("click", e => {
   if (nt && !e.target.closest("button")) nt.classList.toggle("open");
 });
 $("addItem").addEventListener("click", () => {
-  const l = { key: "x" + Date.now(), extra: true, item: "NEW", vendor: "", desc: "", retail: null, cost: null, stores: {}, nLines: 1, line: 1, notes: "", activity: "New item", firstSale: null };
+  const l = blankItem("");
   S.extra.push(l); render(); dirty();
   const tb = tbl.querySelector(`tbody[data-key="${l.key}"]`); if (tb) { tb.scrollIntoView({ block: "center" }); (tb.querySelector('input[data-f="desc"]') || tb.querySelector("input")).focus(); }
 });
@@ -730,7 +797,7 @@ for (const k of ["po", "by", "orderDate", "shipDate", "cancelDate", "note", "shi
   });
 }
 $("f_shipTo").innerHTML = `<option value="">Choose ship-to…</option>` + SHIP_TO.map(([c, , a]) => `<option value="${c}">${esc(a)}</option>`).join("");
-$("vendorName").addEventListener("input", e => { S.vendorName = e.target.value; settings.vendorNames[S.vendorNo] = e.target.value; dirty(); saveSettings(); });
+$("vendorName").addEventListener("input", e => { S.vendorName = e.target.value; dirty(); if (!S.newVendor) { settings.vendorNames[S.vendorNo] = e.target.value; saveSettings(); } });
 $("q").addEventListener("input", e => { view.q = e.target.value; clearTimeout(view.t); view.t = setTimeout(render, 180); });
 $("sort").addEventListener("change", e => { view.sort = e.target.value; render(); });
 $("hideInactive").addEventListener("change", e => { view.hideInactive = e.target.checked; render(); });
@@ -781,7 +848,7 @@ vd.addEventListener("input", () => {
   for (const k of VFIELDS) S.vendor[k] = $("v_" + k).value.slice(0, 160);
   const p = cleanPackN($("v_pack").value.replace(/\D/g, "")); S.rules.pack = p > 1 ? p : 0;
   S.rules.min = Math.max(0, parseFloat($("v_min").value.replace(/[^0-9.]/g, "")) || 0);
-  Object.assign(profile(S.vendorNo), S.vendor, S.rules);
+  if (!S.newVendor) Object.assign(profile(S.vendorNo), S.vendor, S.rules);
   clearTimeout(vdTimer); vdTimer = setTimeout(saveSettings, 400); dirty();
 });
 vd.addEventListener("close", vendorClosed);
@@ -983,7 +1050,7 @@ $("exportPdf").addEventListener("click", () => {
     doc.setTextColor(23, 24, 27); doc.setFontSize(9); vl.forEach((t, i) => doc.text(doc.splitTextToSize(t, 208)[0], 356, 46 + i * 11));
     doc.setFont("helvetica", "bold"); doc.setFontSize(13);
   }
-  doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(110); doc.text(`Inventory report printed ${S.printed}`, 100, 77);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(110); doc.text(S.newVendor ? "New vendor: not in Counterpoint yet. New items are marked NEW." : `Inventory report printed ${S.printed}`, 100, 77);
   doc.setFontSize(8); doc.text("BILL TO", W - 216, 34);
   doc.setTextColor(23, 24, 27); doc.setFontSize(9); BILL_TO.forEach((t, i) => doc.text(t, W - 216, 46 + i * 11));
   const fields = [["PO#", pdfSafe(H.po)], ["By", pdfSafe(H.by)], ["Order date", fmtFull(H.orderDate)], ["Ship date", fmtFull(H.shipDate)], ["Cancel date", fmtFull(H.cancelDate)]];
@@ -1071,7 +1138,7 @@ function buildWorksheet() {
   if (view.q.trim()) why.push(`search "${view.q.trim()}"`);
   if (view.onlyOrdered) why.push("ordered items only");
   if (view.hideInactive && !view.q.trim()) why.push("items with no stock or sales left off");
-  const scope = `Stock and sales from the report printed ${S.printed}.  ` +
+  const scope = S.newVendor ? "New vendor, not in Counterpoint yet: no stock or sales history." : `Stock and sales from the report printed ${S.printed}.  ` +
     (left > 0 ? `${list.length} of ${S.lines.length} items (${why.join(", ") || "filtered"}).` : `All ${S.lines.length} items.`) +
     (SORT_LABEL[view.sort] ? `  Sorted by ${SORT_LABEL[view.sort]}.` : "");
 
@@ -1150,7 +1217,7 @@ function buildWorksheet() {
     return { h: HS + HD + HO, rows: [r1, r2, orderRow(null, "")] };
   };
   const groups = list.concat(S.extra).map(itemGroup);
-  const section = { h: SECTION, rows: [[{ content: "New items not on the report", colSpan: 23, end: true, styles: { halign: "left", fontStyle: "bold", fontSize: 8, minCellHeight: SECTION, fillColor: [228, 229, 231] } }]] };
+  const section = { h: SECTION, rows: [[{ content: S.newVendor ? "More new items" : "New items not on the report", colSpan: 23, end: true, styles: { halign: "left", fontStyle: "bold", fontSize: 8, minCellHeight: SECTION, fillColor: [228, 229, 231] } }]] };
   for (let i = 0; i < BLANKS; i++) { const g = blankGroup(); if (i === 0) { g.h += section.h; g.rows = section.rows.concat(g.rows); } groups.push(g); }
   groups.push({ h: HO, rows: [[{ content: "Total units by store", colSpan: 3, styles: Object.assign({ halign: "right", fontStyle: "bold" }, S3) }, { content: "", styles: S3 }]
     .concat(STORES.map(c => ({ content: by[c] ? String(by[c]) : "", colSpan: 3, box: true, styles: Object.assign({ fontStyle: "bold", fontSize: 11 }, S3) })),
@@ -1222,7 +1289,7 @@ $("exportXlsx").addEventListener("click", () => {
     ["Ship to", `${stName}${stAddr ? ", " + stAddr : ""}`],
     ["Bill to", BILL_TO.join(", ")],
     ["Note", H.note],
-    ["Inventory report", `Restocking List printed ${S.printed}`],
+    S.newVendor ? ["Vendor status", "New vendor: not in Counterpoint yet. New items are marked NEW."] : ["Inventory report", `Restocking List printed ${S.printed}`],
     [],
     ["Item #", "Vendor Item", "Description", "Retail", "$Cost", "C", "NH", "LH", "D", "SV", "Qty", "$ Total", "Note"],
   ];

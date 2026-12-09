@@ -135,6 +135,7 @@ button{cursor:pointer}
       <h1>Open an inventory report</h1>
       <p>Choose a vendor's Restocking List PDF. The split sheet builds right here: nothing is uploaded, and it works without internet once installed.</p>
       <label class="btn primary" style="display:inline-flex;align-items:center">Choose PDF…<input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden></label>
+      <button class="linkbtn" id="newVendor" type="button" style="font-size:15px">Vendor not in Counterpoint yet? Start a new vendor order</button>
       <div id="progWrap" hidden style="display:grid;gap:6px;justify-items:center;width:100%"><div class="prog"><i id="progBar"></i></div><span class="pill" id="progText"></span></div>
       <span class="pill" id="offline"><b></b><span>Checking offline readiness…</span></span>
     </section>
@@ -172,6 +173,7 @@ dialog.vd[open]:not(:modal){position:fixed;top:8vh;left:0;right:0;margin:0 auto;
 .vgrid label[hidden]{display:none}
 .vgrid label.chk{display:flex;gap:8px;align-items:center;font-size:15px;color:var(--ink);font-weight:500}
 .vgrid label.chk input{min-height:0;width:20px;height:20px;padding:0}
+.newv .reponly{display:none !important}
 .sgwrap{display:inline-flex;align-items:center;gap:10px;white-space:nowrap}
 .sgbtn{font-size:13px;padding:4px 0;text-decoration:underline;text-underline-offset:3px}
 .vd .rule{margin:14px 0 0;font-size:14px;color:var(--ink);background:var(--extra);border-radius:10px;padding:10px 12px;line-height:1.45}
@@ -207,19 +209,19 @@ dialog.vd[open]:not(:modal){position:fixed;top:8vh;left:0;right:0;margin:0 auto;
   </div>
   <div class="tools">
     <button class="toggle" id="detailsToggle" aria-expanded="true">Hide order details</button>
-    <input type="search" id="q" placeholder="Search item, vendor #, description" autocomplete="off">
-    <select id="sort" aria-label="Sort">
+    <input type="search" class="reponly" id="q" placeholder="Search item, vendor #, description" autocomplete="off">
+    <select class="reponly" id="sort" aria-label="Sort">
       <option value="report">Report order</option><option value="desc">Description A–Z</option>
       <option value="ytd">Best sellers this year</option><option value="ly">Best sellers last year</option>
       <option value="oh">Most on hand</option><option value="recent">Most recent sale</option>
       <option value="newest">Newest items</option><option value="oldest">Oldest items</option>
       <option value="ordered">Ordered first</option>
     </select>
-    <label class="chk"><input type="checkbox" id="hideInactive" checked>Hide no-activity items</label>
-    <label class="chk"><input type="checkbox" id="onlyOrdered">Only ordered</label>
-    <span class="sgwrap"><label class="chk"><input type="checkbox" id="suggest">Suggest quantities</label>
+    <label class="chk reponly"><input type="checkbox" id="hideInactive" checked>Hide no-activity items</label>
+    <label class="chk reponly"><input type="checkbox" id="onlyOrdered">Only ordered</label>
+    <span class="sgwrap reponly"><label class="chk"><input type="checkbox" id="suggest">Suggest quantities</label>
     <button class="linkbtn sgbtn" id="sgBtn" type="button" aria-haspopup="dialog" title="How suggestions are worked out"></button></span>
-    <span class="hid" id="hiddenCount"></span>
+    <span class="hid reponly" id="hiddenCount"></span>
     <div class="tsz" id="tsz" role="group" aria-label="Text size"><span>Text size</span><button data-z="1" style="font-size:13px" aria-label="Standard text">A</button><button data-z="1.15" style="font-size:16px" aria-label="Large text">A</button><button data-z="1.3" style="font-size:19px" aria-label="Extra large text">A</button></div>
     <div class="totals" id="totals"></div>
   </div>
@@ -274,9 +276,18 @@ table.sp{border-collapse:separate;border-spacing:0;width:max-content;min-width:1
 .sp td.pk{padding:3px 4px}
 .sp .pack{width:100%;height:28px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted);font-size:12px;text-align:center;text-align-last:center;padding:0 2px;-webkit-appearance:none;appearance:none}
 .sp .pack.set{border-color:var(--line);color:var(--ink);font-weight:700;background:var(--paper)}
-.sp tbody.extra td.nt input{width:62%}
 .sp tbody.extra td.ds input,.sp tbody.extra td.it input,.sp tbody.extra td.nt input,.sp tbody.extra td.r input{width:100%;font-size:16px;border:1px solid var(--line);border-radius:6px;height:22px;padding:0 4px;background:var(--paper)}
 .sp tbody.extra tr.s td{background:var(--extra)}
+.sp tbody.extra td.nt input{width:62%}
+.sp col.vi{width:118px}.sp col.sq{width:76px}
+.newv .sp col.ds{width:auto}
+.newv .sp td.ds{max-width:none}
+.newv .sp tbody.extra td.ds input{width:190px;min-width:100%}
+@media (max-width:900px){.newv .sp col.sq{width:64px}.newv .sp col.vi{width:104px}.newv .sp tbody.extra td.ds input{width:170px}}
+.sp tbody.extra td.vi input{width:100%;font-size:16px;border:1px solid var(--line);border-radius:6px;padding:0 4px;background:var(--paper)}
+.newv .sp tbody.extra tr.s td{height:38px}
+.newv .sp tbody.extra tr.s td input{height:30px}
+.sp td.rmc{text-align:right;padding-right:12px}
 .more{padding:14px 16px;display:flex;gap:12px;align-items:center;color:var(--muted);font-size:14px}
 .toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--paper);
   padding:10px 16px;border-radius:12px;font-size:14px;z-index:50;max-width:min(92vw,620px);box-shadow:0 8px 24px rgb(0 0 0/.25)}
@@ -294,6 +305,12 @@ table.sp{border-collapse:separate;border-spacing:0;width:max-content;min-width:1
   </div>
 </section>
 </div>
+<dialog class="vd" id="nvDlg" aria-labelledby="nvTitle">
+  <h2 id="nvTitle">New vendor order</h2>
+  <p style="font-size:15px;color:var(--ink);line-height:1.45;margin-top:8px">For a vendor that is not in Counterpoint yet. The order starts with 10 blank lines for new items, and the vendor number shows as NEW until Counterpoint assigns one.</p>
+  <div class="vgrid"><label class="wide">Vendor name<input id="nv_name" autocomplete="off" maxlength="120"></label></div>
+  <div class="vact" style="gap:10px"><button class="btn" id="nvCancel" type="button">Cancel</button><button class="btn primary" id="nvStart" type="button">Start order</button></div>
+</dialog>
 <dialog class="vd" id="expDlg" aria-labelledby="expTitle">
   <h2 id="expTitle">Save order PDF</h2>
   <p style="margin-top:6px"><span id="expMain"></span> <button class="linkbtn" id="expChange" type="button" style="padding:0;margin-left:6px">Change…</button></p>
